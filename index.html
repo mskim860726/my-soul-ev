@@ -1,0 +1,1304 @@
+
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>마이 기아 EV 매니저</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Pretendard Font -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Pretendard Variable"', 'Pretendard', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'Roboto', 'sans-serif'],
+          },
+          colors: {
+            kia: {
+              dark: '#0B1120',
+              card: '#131C31',
+              cardHover: '#192540',
+              border: '#22304D',
+              accent: '#10B981', // EV Emerald
+              blue: '#38BDF8',   // Electric Cyan
+              warn: '#F59E0B',
+              danger: '#EF4444'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #070B14;
+      color: #F1F5F9;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    /* Hide scrollbar for clean mobile feel */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #22304D;
+      border-radius: 9999px;
+    }
+
+    /* Subtle glow effects */
+    .ev-glow {
+      box-shadow: 0 0 25px -5px rgba(56, 189, 248, 0.18);
+    }
+    .battery-gradient {
+      background: linear-gradient(90deg, #10B981 0%, #38BDF8 100%);
+    }
+    .battery-gradient-low {
+      background: linear-gradient(90deg, #EF4444 0%, #F59E0B 100%);
+    }
+    .safe-bottom {
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+
+    /* Custom range slider */
+    input[type=range] {
+      -webkit-appearance: none;
+      background: #1E293B;
+      height: 8px;
+      border-radius: 9999px;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #38BDF8;
+      border: 3px solid #0B1120;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased min-h-screen flex justify-center bg-[#070B14]">
+
+  <!-- Mobile App Container -->
+  <div class="w-full max-w-md min-h-screen bg-kia-dark flex flex-col relative shadow-2xl border-x border-slate-800/60">
+
+    <!-- Top Header -->
+    <header class="sticky top-0 z-30 bg-kia-dark/90 backdrop-blur-md border-b border-kia-border px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-emerald-400 flex items-center justify-center text-slate-950 font-black text-sm shadow-md">
+          EV
+        </div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">마이 기아 EV 매니저</h1>
+          <p class="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+            API 연동 대기 (데모/수동 모드)
+          </p>
+        </div>
+      </div>
+      <button onclick="openVehicleEditModal()" class="p-2 rounded-xl bg-kia-card border border-kia-border text-slate-300 hover:text-white active:scale-95 transition" title="차량 상태 수정">
+        <i class="fa-solid fa-sliders text-sm"></i>
+      </button>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="flex-1 overflow-y-auto px-4 pt-4 pb-28 space-y-4">
+
+      <!-- ================= TAB 1: 홈 / 대시보드 ================= -->
+      <section id="tab-home" class="space-y-4">
+        
+        <!-- Vehicle Status Card -->
+        <div class="bg-gradient-to-br from-[#16223A] to-[#0F172A] border border-kia-border rounded-3xl p-5 ev-glow relative overflow-hidden">
+          <!-- Decorative BG ring -->
+          <div class="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-sky-500/10 blur-2xl pointer-events-none"></div>
+          
+          <div class="flex items-start justify-between mb-4">
+            <div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-800/90 text-sky-300 border border-slate-700/80">
+                <i class="fa-solid fa-bolt text-[10px]"></i> 내 기아 전기차
+              </span>
+              <div class="mt-3 flex items-baseline gap-1.5">
+                <span id="home-range" class="text-4xl font-extrabold tracking-tight text-white">312</span>
+                <span class="text-base font-medium text-slate-400">km</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5">주행가능거리</p>
+            </div>
+
+            <div class="text-right">
+              <div class="flex items-center justify-end gap-1.5">
+                <span id="home-battery-text" class="text-2xl font-bold text-emerald-400">78%</span>
+                <i id="home-battery-icon" class="fa-solid fa-battery-three-quarters text-emerald-400 text-xl"></i>
+              </div>
+              <button onclick="openVehicleEditModal()" class="mt-2 text-[11px] text-sky-400 hover:text-sky-300 underline underline-offset-2">
+                잔량/거리 수정
+              </button>
+            </div>
+          </div>
+
+          <!-- Visual Battery Bar -->
+          <div class="w-full h-3.5 bg-slate-900/90 rounded-full p-0.5 border border-slate-700/60 overflow-hidden">
+            <div id="home-battery-bar" class="h-full rounded-full battery-gradient transition-all duration-500" style="width: 78%;"></div>
+          </div>
+          <div class="flex justify-between text-[10px] text-slate-500 mt-1.5 px-0.5">
+            <span>0%</span>
+            <span>50%</span>
+            <span>100%</span>
+          </div>
+        </div>
+
+        <!-- Vehicle Control Card (Door Lock) -->
+        <div class="bg-kia-card border border-kia-border rounded-3xl p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+              <i class="fa-solid fa-car-side text-sky-400"></i> 원격 제어 (도어)
+            </h2>
+            <span id="door-status-badge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              잠김 상태
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <button id="btn-door-lock" onclick="toggleDoor(true)" class="flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border transition active:scale-95">
+              <i class="fa-solid fa-lock text-lg"></i>
+              <span class="text-xs font-semibold">도어 잠금</span>
+            </button>
+            <button id="btn-door-unlock" onclick="toggleDoor(false)" class="flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border transition active:scale-95">
+              <i class="fa-solid fa-lock-open text-lg"></i>
+              <span class="text-xs font-semibold">도어 잠금해제</span>
+            </button>
+          </div>
+          <p id="door-last-action" class="text-[11px] text-slate-400 text-center mt-2.5">최근 제어 기록 없음</p>
+        </div>
+
+        <!-- Summary KPI Grid -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-kia-card border border-kia-border rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs text-slate-400">이번 달 충전량</span>
+              <i class="fa-solid fa-charging-station text-emerald-400 text-xs"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="kpi-month-kwh" class="text-xl font-bold text-white">0</span>
+              <span class="text-xs text-slate-400">kWh</span>
+            </div>
+          </div>
+
+          <div class="bg-kia-card border border-kia-border rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs text-slate-400">이번 달 충전금액</span>
+              <i class="fa-solid fa-won-sign text-sky-400 text-xs"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="kpi-month-cost" class="text-xl font-bold text-white">0</span>
+              <span class="text-xs text-slate-400">원</span>
+            </div>
+          </div>
+
+          <div class="bg-kia-card border border-kia-border rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs text-slate-400">이번 달 주행거리</span>
+              <i class="fa-solid fa-road text-indigo-400 text-xs"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="kpi-month-dist" class="text-xl font-bold text-white">0</span>
+              <span class="text-xs text-slate-400">km</span>
+            </div>
+          </div>
+
+          <div class="bg-kia-card border border-kia-border rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs text-slate-400">올해 누적 거리</span>
+              <i class="fa-solid fa-calendar-check text-amber-400 text-xs"></i>
+            </div>
+            <div class="flex items-baseline gap-1">
+              <span id="kpi-year-dist" class="text-xl font-bold text-white">0</span>
+              <span class="text-xs text-slate-400">km</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Monthly Trend Chart -->
+        <div class="bg-kia-card border border-kia-border rounded-3xl p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-slate-200">월별 추이</h2>
+            <div class="flex bg-slate-900 rounded-xl p-0.5 border border-kia-border text-[11px]">
+              <button id="chart-btn-dist" onclick="switchChartMode('distance')" class="px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-medium transition">주행거리</button>
+              <button id="chart-btn-cost" onclick="switchChartMode('cost')" class="px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 transition">충전금액</button>
+            </div>
+          </div>
+          <div class="h-44 w-full relative">
+            <canvas id="trendChart"></canvas>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- ================= TAB 2: 충전 기록 ================= -->
+      <section id="tab-charging" class="space-y-4 hidden">
+        
+        <!-- Monthly Banner -->
+        <div class="bg-gradient-to-r from-emerald-950/60 to-sky-950/60 border border-emerald-500/30 rounded-3xl p-4">
+          <div class="flex items-center justify-between mb-2">
+            <label for="charge-filter-month" class="text-xs font-medium text-emerald-300">조회 월</label>
+            <input type="month" id="charge-filter-month" onchange="renderChargingTab()" class="bg-slate-900/90 border border-kia-border rounded-xl px-2.5 py-1 text-xs text-white focus:outline-none focus:border-emerald-400" />
+          </div>
+          <div class="grid grid-cols-2 gap-3 pt-1">
+            <div>
+              <p class="text-[11px] text-slate-400">월 누적 충전량</p>
+              <p class="text-lg font-bold text-white"><span id="charge-summary-kwh">0.0</span> <span class="text-xs font-normal text-slate-400">kWh</span></p>
+            </div>
+            <div class="text-right">
+              <p class="text-[11px] text-slate-400">월 누적 금액</p>
+              <p class="text-lg font-bold text-emerald-400"><span id="charge-summary-cost">0</span> <span class="text-xs font-normal text-slate-400">원</span></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Charging Log Form -->
+        <div class="bg-kia-card border border-kia-border rounded-3xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+              <i class="fa-solid fa-plus-circle text-emerald-400"></i> 충전 기록 추가
+            </h2>
+            <button onclick="switchTab('stations')" class="text-[11px] text-sky-400 hover:underline">
+              + 충전소 관리
+            </button>
+          </div>
+
+          <form id="charging-form" onsubmit="handleAddCharging(event)" class="space-y-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">날짜</label>
+              <input type="date" id="charge-date" required class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">충전소 선택 (저장된 목록)</label>
+              <select id="charge-station-select" onchange="onSelectStation()" required class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400">
+              </select>
+              <div id="selected-station-info" class="mt-1.5 flex flex-wrap gap-1.5 text-[11px]"></div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">충전량 (kWh)</label>
+                <input type="number" step="0.01" min="0" id="charge-kwh" oninput="calcChargeFromKwh()" placeholder="예: 35.5" required class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">충전 금액 (원)</label>
+                <input type="number" step="1" min="0" id="charge-cost" oninput="calcChargeFromCost()" placeholder="자동 계산" required class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">메모 (선택)</label>
+              <input type="text" id="charge-memo" placeholder="예: 심야 완속 80%까지" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 text-slate-950 font-bold text-sm shadow-lg active:scale-[0.98] transition">
+              충전 내역 저장
+            </button>
+          </form>
+        </div>
+
+        <!-- Charging List -->
+        <div class="space-y-2.5">
+          <h3 class="text-xs font-semibold text-slate-400 px-1">충전 내역</h3>
+          <div id="charging-list" class="space-y-2.5"></div>
+        </div>
+
+      </section>
+
+      <!-- ================= TAB 3: 주행 기록 ================= -->
+      <section id="tab-driving" class="space-y-4 hidden">
+        
+        <!-- Driving Summary Cards -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-kia-card border border-indigo-500/30 rounded-3xl p-4">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs text-slate-400">선택 월 주행거리</span>
+              <input type="month" id="drive-filter-month" onchange="renderDrivingTab()" class="bg-slate-900 border border-kia-border rounded-lg px-1.5 py-0.5 text-[10px] text-white w-24 focus:outline-none" />
+            </div>
+            <p class="text-xl font-bold text-white mt-1"><span id="drive-summary-month">0</span> <span class="text-xs font-normal text-slate-400">km</span></p>
+          </div>
+          <div class="bg-kia-card border border-amber-500/30 rounded-3xl p-4">
+            <span class="text-xs text-slate-400 block mb-1"><span id="drive-summary-year-label">2026</span>년 누적</span>
+            <p class="text-xl font-bold text-amber-400 mt-1"><span id="drive-summary-year">0</span> <span class="text-xs font-normal text-slate-400">km</span></p>
+          </div>
+        </div>
+
+        <!-- Driving Log Form -->
+        <div class="bg-kia-card border border-kia-border rounded-3xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+              <i class="fa-solid fa-route text-sky-400"></i> 주행 기록 추가
+            </h2>
+            <button type="button" onclick="toggleOdometerMode()" id="odo-toggle-btn" class="text-[11px] text-sky-400 bg-sky-500/10 px-2.5 py-1 rounded-full border border-sky-500/30">
+              누적계기판 입력으로 전환
+            </button>
+          </div>
+
+          <form id="driving-form" onsubmit="handleAddDriving(event)" class="space-y-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">날짜</label>
+              <input type="date" id="drive-date" required class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+            </div>
+
+            <!-- Direct distance mode -->
+            <div id="drive-mode-direct">
+              <label class="block text-xs text-slate-400 mb-1">주행거리 (km)</label>
+              <input type="number" step="0.1" min="0" id="drive-distance" placeholder="예: 42.5" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+            </div>
+
+            <!-- Odometer start/end mode -->
+            <div id="drive-mode-odo" class="hidden grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">출발 누적거리 (km)</label>
+                <input type="number" step="1" min="0" id="drive-odo-start" placeholder="예: 12450" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">도착 누적거리 (km)</label>
+                <input type="number" step="1" min="0" id="drive-odo-end" placeholder="예: 12495" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">경로 / 메모 (선택)</label>
+              <input type="text" id="drive-memo" placeholder="예: 출퇴근 왕복 (안양 ↔ 강남)" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm shadow-lg active:scale-[0.98] transition">
+              주행 내역 저장
+            </button>
+          </form>
+        </div>
+
+        <!-- Driving List -->
+        <div class="space-y-2.5">
+          <h3 class="text-xs font-semibold text-slate-400 px-1">주행 내역</h3>
+          <div id="driving-list" class="space-y-2.5"></div>
+        </div>
+
+      </section>
+
+      <!-- ================= TAB 4: 충전소 관리 ================= -->
+      <section id="tab-stations" class="space-y-4 hidden">
+        
+        <!-- Station Form -->
+        <div class="bg-kia-card border border-kia-border rounded-3xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 id="station-form-title" class="text-sm font-semibold text-white flex items-center gap-2">
+              <i class="fa-solid fa-charging-station text-emerald-400"></i> 새 충전소 등록
+            </h2>
+            <button id="station-cancel-edit" onclick="resetStationForm()" class="hidden text-[11px] text-slate-400 hover:text-white">
+              수정 취소
+            </button>
+          </div>
+
+          <form id="station-form" onsubmit="handleSaveStation(event)" class="space-y-3">
+            <input type="hidden" id="station-edit-id" />
+            
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">충전사업자</label>
+              <input type="text" id="station-operator" required placeholder="직접 입력 또는 아래 선택" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400" />
+              <div class="flex flex-wrap gap-1.5 mt-2">
+                <button type="button" onclick="setOperatorChip('에버온')" class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] text-slate-300 hover:border-emerald-400">에버온</button>
+                <button type="button" onclick="setOperatorChip('플러그링크')" class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] text-slate-300 hover:border-emerald-400">플러그링크</button>
+                <button type="button" onclick="setOperatorChip('차지비')" class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] text-slate-300 hover:border-emerald-400">차지비</button>
+                <button type="button" onclick="setOperatorChip('환경부')" class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] text-slate-300 hover:border-emerald-400">환경부</button>
+                <button type="button" onclick="setOperatorChip('이핏(E-pit)')" class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] text-slate-300 hover:border-emerald-400">이핏(E-pit)</button>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">충전소명</label>
+              <input type="text" id="station-name" required placeholder="예: 비산동 아파트 지하2층" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400" />
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">단가 (원/kWh)</label>
+                <input type="number" step="0.1" min="0" id="station-price" required placeholder="예: 295" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">충전속도 (kW)</label>
+                <input type="number" step="1" min="1" id="station-speed" required placeholder="예: 7, 50, 100" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400" />
+              </div>
+            </div>
+
+            <button type="submit" id="station-submit-btn" class="w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg active:scale-[0.98] transition">
+              충전소 등록하기
+            </button>
+          </form>
+        </div>
+
+        <!-- Saved Stations List -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between px-1">
+            <h3 class="text-xs font-semibold text-slate-400">저장된 충전소 목록</h3>
+            <span id="station-count" class="text-[11px] text-slate-500">0개</span>
+          </div>
+          <div id="stations-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Data Reset Tools -->
+        <div class="bg-kia-card border border-kia-border rounded-3xl p-4 space-y-2.5">
+          <h3 class="text-xs font-semibold text-slate-300">데이터 관리</h3>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="resetToSampleData()" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition">
+              샘플 데이터 초기화
+            </button>
+            <button onclick="clearAllData()" class="py-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-xs text-red-400 border border-red-500/30 transition">
+              전체 데이터 삭제
+            </button>
+          </div>
+        </div>
+
+      </section>
+
+    </main>
+
+    <!-- Bottom Mobile Navigation Bar -->
+    <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-40 bg-kia-dark/95 backdrop-blur-lg border-t border-kia-border px-2 pt-2 safe-bottom">
+      <div class="grid grid-cols-4 gap-1">
+        <button onclick="switchTab('home')" id="nav-home" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl transition">
+          <i class="fa-solid fa-house text-base"></i>
+          <span class="text-[10px] font-medium">홈</span>
+        </button>
+        <button onclick="switchTab('charging')" id="nav-charging" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl transition">
+          <i class="fa-solid fa-bolt text-base"></i>
+          <span class="text-[10px] font-medium">충전 기록</span>
+        </button>
+        <button onclick="switchTab('driving')" id="nav-driving" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl transition">
+          <i class="fa-solid fa-road text-base"></i>
+          <span class="text-[10px] font-medium">주행 기록</span>
+        </button>
+        <button onclick="switchTab('stations')" id="nav-stations" class="nav-btn flex flex-col items-center gap-1 py-1.5 rounded-xl transition">
+          <i class="fa-solid fa-charging-station text-base"></i>
+          <span class="text-[10px] font-medium">충전소</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Vehicle Quick Edit Modal -->
+    <div id="vehicle-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div class="w-full max-w-sm bg-kia-card border border-kia-border rounded-3xl p-5 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-bold text-white">차량 상태 수동 업데이트</h3>
+          <button onclick="closeVehicleEditModal()" class="text-slate-400 hover:text-white p-1">
+            <i class="fa-solid fa-xmark text-lg"></i>
+          </button>
+        </div>
+
+        <div class="space-y-4">
+          <div>
+            <div class="flex justify-between text-xs mb-2">
+              <span class="text-slate-400">배터리 잔량</span>
+              <span id="modal-battery-label" class="font-bold text-emerald-400">78%</span>
+            </div>
+            <input type="range" id="modal-battery-range" min="0" max="100" value="78" oninput="document.getElementById('modal-battery-label').textContent = this.value + '%'" class="w-full" />
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1.5">주행가능거리 (km)</label>
+            <input type="number" id="modal-range-input" min="0" max="999" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button onclick="closeVehicleEditModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-medium">취소</button>
+          <button onclick="saveVehicleStatus()" class="py-2.5 rounded-xl bg-sky-500 text-slate-950 text-sm font-bold">적용하기</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Custom Confirm Modal (No native confirm()) -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div class="w-full max-w-xs bg-kia-card border border-kia-border rounded-3xl p-5 space-y-4 shadow-2xl text-center">
+        <p id="confirm-message" class="text-sm text-slate-200 leading-relaxed"></p>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="closeConfirmModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-medium">취소</button>
+          <button id="confirm-ok-btn" class="py-2.5 rounded-xl bg-red-500 text-white text-sm font-bold">확인</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 transform -translate-y-2 w-[90%] max-w-sm">
+      <div class="bg-slate-900/95 border border-sky-500/40 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 backdrop-blur-md">
+        <i id="toast-icon" class="fa-solid fa-circle-info text-sky-400"></i>
+        <span id="toast-text">알림 메시지</span>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'my_kia_ev_manager_v1';
+    let state = null;
+    let currentTab = 'home';
+    let chartMode = 'distance';
+    let trendChartInstance = null;
+    let isOdometerMode = false;
+    let confirmCallback = null;
+
+    // Helpers
+    function getTodayStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getCurrentMonthStr() {
+      return getTodayStr().slice(0, 7);
+    }
+
+    function formatNum(num, decimals = 0) {
+      return Number(num || 0).toLocaleString('ko-KR', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      });
+    }
+
+    function generateId() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
+    // Default sample data
+    function createSampleState() {
+      const curMonth = getCurrentMonthStr();
+      const today = getTodayStr();
+      const [y, m] = curMonth.split('-').map(Number);
+      const prevMonthDate = new Date(y, m - 2, 15);
+      const prevMonth = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
+      return {
+        vehicle: {
+          battery: 78,
+          range: 312,
+          doorLocked: true,
+          lastDoorAction: '초기 설정 (잠김 상태)'
+        },
+        stations: [
+          { id: 'st-1', operator: '에버온', name: '비산동 아파트 지하2층', price: 295, speed: 7 },
+          { id: 'st-2', operator: '플러그링크', name: '안양시청 공영주차장', price: 320, speed: 50 },
+          { id: 'st-3', operator: '환경부', name: '의왕휴게소 급속충전소', price: 347.2, speed: 100 }
+        ],
+        chargingLogs: [
+          { id: 'ch-1', date: `${curMonth}-05`, stationId: 'st-1', operator: '에버온', stationName: '비산동 아파트 지하2층', price: 295, speed: 7, kwh: 32.5, cost: 9588, memo: '심야 완속 충전' },
+          { id: 'ch-2', date: today, stationId: 'st-2', operator: '플러그링크', stationName: '안양시청 공영주차장', price: 320, speed: 50, kwh: 20.0, cost: 6400, memo: '외출 중 급속 충전' },
+          { id: 'ch-3', date: `${prevMonth}-18`, stationId: 'st-1', operator: '에버온', stationName: '비산동 아파트 지하2층', price: 295, speed: 7, kwh: 45.0, cost: 13275, memo: '지난달 완속' }
+        ],
+        drivingLogs: [
+          { id: 'dr-1', date: `${curMonth}-04`, distance: 46.5, memo: '출퇴근 왕복' },
+          { id: 'dr-2', date: today, distance: 68.2, memo: '주말 근교 드라이브' },
+          { id: 'dr-3', date: `${prevMonth}-20`, distance: 120.0, memo: '지난달 장거리' }
+        ]
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          state = JSON.parse(raw);
+          // Basic safety guards
+          if (!state.vehicle) state.vehicle = createSampleState().vehicle;
+          if (!Array.isArray(state.stations)) state.stations = [];
+          if (!Array.isArray(state.chargingLogs)) state.chargingLogs = [];
+          if (!Array.isArray(state.drivingLogs)) state.drivingLogs = [];
+        } else {
+          state = createSampleState();
+          saveState();
+        }
+      } catch (e) {
+        console.error('Failed to load state:', e);
+        state = createSampleState();
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        showToast('저장 공간에 데이터를 기록하지 못했습니다.', 'error');
+      }
+    }
+
+    // Toast notification
+    let toastTimer = null;
+    function showToast(message, type = 'info') {
+      const toast = document.getElementById('toast');
+      const text = document.getElementById('toast-text');
+      const icon = document.getElementById('toast-icon');
+      text.textContent = message;
+
+      if (type === 'success') {
+        icon.className = 'fa-solid fa-circle-check text-emerald-400';
+      } else if (type === 'error') {
+        icon.className = 'fa-solid fa-triangle-exclamation text-red-400';
+      } else {
+        icon.className = 'fa-solid fa-circle-info text-sky-400';
+      }
+
+      toast.classList.remove('opacity-0', '-translate-y-2');
+      toast.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', '-translate-y-2');
+      }, 2600);
+    }
+
+    // Custom confirm modal
+    function openConfirmModal(message, onConfirm) {
+      document.getElementById('confirm-message').textContent = message;
+      confirmCallback = onConfirm;
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeConfirmModal() {
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      confirmCallback = null;
+    }
+
+    document.getElementById('confirm-ok-btn').addEventListener('click', () => {
+      if (confirmCallback) confirmCallback();
+      closeConfirmModal();
+    });
+
+    // Tab Navigation
+    function switchTab(tab) {
+      currentTab = tab;
+      ['home', 'charging', 'driving', 'stations'].forEach(t => {
+        const sec = document.getElementById(`tab-${t}`);
+        const nav = document.getElementById(`nav-${t}`);
+        if (t === tab) {
+          sec.classList.remove('hidden');
+          nav.classList.add('text-sky-400', 'bg-sky-500/10');
+          nav.classList.remove('text-slate-400');
+        } else {
+          sec.classList.add('hidden');
+          nav.classList.remove('text-sky-400', 'bg-sky-500/10');
+          nav.classList.add('text-slate-400');
+        }
+      });
+
+      if (tab === 'home') renderHomeTab();
+      if (tab === 'charging') renderChargingTab();
+      if (tab === 'driving') renderDrivingTab();
+      if (tab === 'stations') renderStationsTab();
+    }
+
+    // ================= TAB 1: HOME =================
+    function renderHomeTab() {
+      const { battery, range, doorLocked, lastDoorAction } = state.vehicle;
+
+      // Battery & Range
+      document.getElementById('home-range').textContent = formatNum(range);
+      const batText = document.getElementById('home-battery-text');
+      const batBar = document.getElementById('home-battery-bar');
+      const batIcon = document.getElementById('home-battery-icon');
+
+      batText.textContent = `${battery}%`;
+      batBar.style.width = `${Math.max(0, Math.min(100, battery))}%`;
+
+      if (battery <= 20) {
+        batText.className = 'text-2xl font-bold text-red-400';
+        batIcon.className = 'fa-solid fa-battery-quarter text-red-400 text-xl';
+        batBar.className = 'h-full rounded-full battery-gradient-low transition-all duration-500';
+      } else {
+        batText.className = 'text-2xl font-bold text-emerald-400';
+        batIcon.className = battery >= 85
+          ? 'fa-solid fa-battery-full text-emerald-400 text-xl'
+          : battery >= 55
+          ? 'fa-solid fa-battery-three-quarters text-emerald-400 text-xl'
+          : 'fa-solid fa-battery-half text-emerald-400 text-xl';
+        batBar.className = 'h-full rounded-full battery-gradient transition-all duration-500';
+      }
+
+      // Door Lock UI
+      const lockBtn = document.getElementById('btn-door-lock');
+      const unlockBtn = document.getElementById('btn-door-unlock');
+      const badge = document.getElementById('door-status-badge');
+
+      if (doorLocked) {
+        badge.textContent = '잠김 상태';
+        badge.className = 'text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+        lockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-inner transition active:scale-95';
+        unlockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-slate-900/70 border-kia-border text-slate-400 hover:text-slate-200 transition active:scale-95';
+      } else {
+        badge.textContent = '열림 상태';
+        badge.className = 'text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30';
+        lockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-slate-900/70 border-kia-border text-slate-400 hover:text-slate-200 transition active:scale-95';
+        unlockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-amber-500/20 border-amber-500/50 text-amber-300 shadow-inner transition active:scale-95';
+      }
+      document.getElementById('door-last-action').textContent = `최근 제어: ${lastDoorAction || '기록 없음'}`;
+
+      // KPIs
+      const curMonth = getCurrentMonthStr();
+      const curYear = curMonth.slice(0, 4);
+
+      const monthCharges = state.chargingLogs.filter(c => c.date.startsWith(curMonth));
+      const monthKwh = monthCharges.reduce((sum, c) => sum + Number(c.kwh || 0), 0);
+      const monthCost = monthCharges.reduce((sum, c) => sum + Number(c.cost || 0), 0);
+
+      const monthDist = state.drivingLogs
+        .filter(d => d.date.startsWith(curMonth))
+        .reduce((sum, d) => sum + Number(d.distance || 0), 0);
+      const yearDist = state.drivingLogs
+        .filter(d => d.date.startsWith(curYear))
+        .reduce((sum, d) => sum + Number(d.distance || 0), 0);
+
+      document.getElementById('kpi-month-kwh').textContent = formatNum(monthKwh, 1);
+      document.getElementById('kpi-month-cost').textContent = formatNum(Math.round(monthCost));
+      document.getElementById('kpi-month-dist').textContent = formatNum(monthDist, 1);
+      document.getElementById('kpi-year-dist').textContent = formatNum(yearDist, 1);
+
+      renderTrendChart();
+    }
+
+    function toggleDoor(shouldLock) {
+      state.vehicle.doorLocked = shouldLock;
+      const now = new Date();
+      const timeStr = now.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const actionLabel = shouldLock ? '도어 잠금' : '도어 잠금해제';
+      state.vehicle.lastDoorAction = `${actionLabel} (${timeStr})`;
+      saveState();
+      renderHomeTab();
+      showToast(`${actionLabel} 명령이 전송되었습니다 - 데모 모드`, 'success');
+    }
+
+    function openVehicleEditModal() {
+      document.getElementById('modal-battery-range').value = state.vehicle.battery;
+      document.getElementById('modal-battery-label').textContent = `${state.vehicle.battery}%`;
+      document.getElementById('modal-range-input').value = state.vehicle.range;
+      const modal = document.getElementById('vehicle-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeVehicleEditModal() {
+      const modal = document.getElementById('vehicle-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function saveVehicleStatus() {
+      const battery = Number(document.getElementById('modal-battery-range').value);
+      const range = Math.max(0, Number(document.getElementById('modal-range-input').value) || 0);
+      state.vehicle.battery = battery;
+      state.vehicle.range = range;
+      saveState();
+      closeVehicleEditModal();
+      renderHomeTab();
+      showToast('차량 배터리/주행가능거리가 업데이트되었습니다.', 'success');
+    }
+
+    function switchChartMode(mode) {
+      chartMode = mode;
+      const distBtn = document.getElementById('chart-btn-dist');
+      const costBtn = document.getElementById('chart-btn-cost');
+      if (mode === 'distance') {
+        distBtn.className = 'px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-medium transition';
+        costBtn.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 transition';
+      } else {
+        costBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-medium transition';
+        distBtn.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 transition';
+      }
+      renderTrendChart();
+    }
+
+    function renderTrendChart() {
+      const ctx = document.getElementById('trendChart').getContext('2d');
+      const labels = [];
+      const dataValues = [];
+
+      // Last 6 months
+      const now = new Date();
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        labels.push(`${d.getMonth() + 1}월`);
+
+        if (chartMode === 'distance') {
+          const sum = state.drivingLogs
+            .filter(item => item.date.startsWith(ym))
+            .reduce((acc, cur) => acc + Number(cur.distance || 0), 0);
+          dataValues.push(Number(sum.toFixed(1)));
+        } else {
+          const sum = state.chargingLogs
+            .filter(item => item.date.startsWith(ym))
+            .reduce((acc, cur) => acc + Number(cur.cost || 0), 0);
+          dataValues.push(Math.round(sum));
+        }
+      }
+
+      if (trendChartInstance) trendChartInstance.destroy();
+
+      trendChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: chartMode === 'distance' ? '주행거리 (km)' : '충전금액 (원)',
+            data: dataValues,
+            backgroundColor: chartMode === 'distance' ? 'rgba(56, 189, 248, 0.75)' : 'rgba(16, 185, 129, 0.75)',
+            borderRadius: 8,
+            borderSkipped: false,
+            maxBarThickness: 28
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0F172A',
+              borderColor: '#334155',
+              borderWidth: 1,
+              titleColor: '#F8FAFC',
+              bodyColor: '#38BDF8',
+              padding: 10,
+              callbacks: {
+                label: (ctx) => chartMode === 'distance'
+                  ? `${formatNum(ctx.raw, 1)} km`
+                  : `${formatNum(ctx.raw)} 원`
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { color: '#94A3B8', font: { size: 11 } }
+            },
+            y: {
+              beginAtZero: true,
+              grid: { color: 'rgba(148, 163, 184, 0.1)' },
+              ticks: {
+                color: '#64748B',
+                font: { size: 10 },
+                callback: (v) => chartMode === 'distance' ? `${v}` : `${Math.round(v / 1000)}천`
+              }
+            }
+          }
+        }
+      });
+    }
+
+    // ================= TAB 2: CHARGING =================
+    function renderChargingTab() {
+      const monthInput = document.getElementById('charge-filter-month');
+      if (!monthInput.value) monthInput.value = getCurrentMonthStr();
+      const dateInput = document.getElementById('charge-date');
+      if (!dateInput.value) dateInput.value = getTodayStr();
+
+      // Populate station dropdown
+      const select = document.getElementById('charge-station-select');
+      const prevVal = select.value;
+      select.innerHTML = '';
+
+      if (state.stations.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '등록된 충전소가 없습니다 (먼저 등록해주세요)';
+        select.appendChild(opt);
+      } else {
+        state.stations.forEach(st => {
+          const opt = document.createElement('option');
+          opt.value = st.id;
+          opt.textContent = `[${st.operator}] ${st.name} (${formatNum(st.price)}원/${st.speed}kW)`;
+          select.appendChild(opt);
+        });
+        if (prevVal && state.stations.some(s => s.id === prevVal)) {
+          select.value = prevVal;
+        }
+      }
+      onSelectStation();
+
+      // Filter logs by selected month
+      const selectedMonth = monthInput.value;
+      const logs = state.chargingLogs
+        .filter(c => c.date.startsWith(selectedMonth))
+        .sort((a, b) => b.date.localeCompare(a.date));
+
+      const totalKwh = logs.reduce((s, c) => s + Number(c.kwh || 0), 0);
+      const totalCost = logs.reduce((s, c) => s + Number(c.cost || 0), 0);
+
+      document.getElementById('charge-summary-kwh').textContent = formatNum(totalKwh, 1);
+      document.getElementById('charge-summary-cost').textContent = formatNum(Math.round(totalCost));
+
+      const listEl = document.getElementById('charging-list');
+      listEl.innerHTML = '';
+
+      if (logs.length === 0) {
+        listEl.innerHTML = `<div class="bg-kia-card border border-kia-border rounded-2xl p-6 text-center text-xs text-slate-400">선택한 월의 충전 기록이 없습니다.</div>`;
+        return;
+      }
+
+      logs.forEach(log => {
+        const card = document.createElement('div');
+        card.className = 'bg-kia-card border border-kia-border rounded-2xl p-3.5 flex items-start justify-between gap-3';
+        card.innerHTML = `
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">${log.operator}</span>
+              <span class="text-[10px] text-slate-400">${log.speed}kW</span>
+              <span class="text-[10px] text-slate-500">· ${log.date}</span>
+            </div>
+            <p class="text-sm font-semibold text-white truncate">${log.stationName}</p>
+            ${log.memo ? `<p class="text-[11px] text-slate-400">${log.memo}</p>` : ''}
+          </div>
+          <div class="text-right shrink-0 flex flex-col items-end gap-1">
+            <p class="text-sm font-bold text-emerald-400">${formatNum(Math.round(log.cost))}원</p>
+            <p class="text-[11px] text-slate-300">${formatNum(log.kwh, 1)} kWh</p>
+            <button onclick="deleteChargingLog('${log.id}')" class="text-[11px] text-slate-500 hover:text-red-400 mt-1 px-1">
+              <i class="fa-regular fa-trash-can"></i> 삭제
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    function getSelectedStation() {
+      const id = document.getElementById('charge-station-select').value;
+      return state.stations.find(s => s.id === id) || null;
+    }
+
+    function onSelectStation() {
+      const st = getSelectedStation();
+      const info = document.getElementById('selected-station-info');
+      if (!st) {
+        info.innerHTML = `<span class="text-amber-400">충전소 관리 탭에서 충전소를 먼저 등록해 주세요.</span>`;
+        return;
+      }
+      info.innerHTML = `
+        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700">${st.operator}</span>
+        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-emerald-300 border border-slate-700">단가 ${formatNum(st.price)}원/kWh</span>
+        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-sky-300 border border-slate-700">속도 ${st.speed}kW</span>
+      `;
+      calcChargeFromKwh();
+    }
+
+    function calcChargeFromKwh() {
+      const st = getSelectedStation();
+      const kwh = Number(document.getElementById('charge-kwh').value);
+      if (st && kwh > 0) {
+        document.getElementById('charge-cost').value = Math.round(kwh * Number(st.price));
+      }
+    }
+
+    function calcChargeFromCost() {
+      const st = getSelectedStation();
+      const cost = Number(document.getElementById('charge-cost').value);
+      if (st && Number(st.price) > 0 && cost > 0) {
+        document.getElementById('charge-kwh').value = (cost / Number(st.price)).toFixed(2);
+      }
+    }
+
+    function handleAddCharging(e) {
+      e.preventDefault();
+      const st = getSelectedStation();
+      if (!st) {
+        showToast('먼저 충전소를 등록하고 선택해 주세요.', 'error');
+        return;
+      }
+      const date = document.getElementById('charge-date').value;
+      const kwh = Number(document.getElementById('charge-kwh').value);
+      const cost = Number(document.getElementById('charge-cost').value);
+      const memo = document.getElementById('charge-memo').value.trim();
+
+      state.chargingLogs.push({
+        id: generateId(),
+        date,
+        stationId: st.id,
+        operator: st.operator,
+        stationName: st.name,
+        price: st.price,
+        speed: st.speed,
+        kwh,
+        cost,
+        memo
+      });
+      saveState();
+
+      document.getElementById('charge-kwh').value = '';
+      document.getElementById('charge-cost').value = '';
+      document.getElementById('charge-memo').value = '';
+      document.getElementById('charge-filter-month').value = date.slice(0, 7);
+
+      renderChargingTab();
+      showToast('충전 기록이 저장되었습니다.', 'success');
+    }
+
+    function deleteChargingLog(id) {
+      openConfirmModal('이 충전 기록을 삭제할까요?', () => {
+        state.chargingLogs = state.chargingLogs.filter(c => c.id !== id);
+        saveState();
+        renderChargingTab();
+        showToast('삭제되었습니다.');
+      });
+    }
+
+    // ================= TAB 3: DRIVING =================
+    function toggleOdometerMode() {
+      isOdometerMode = !isOdometerMode;
+      const directEl = document.getElementById('drive-mode-direct');
+      const odoEl = document.getElementById('drive-mode-odo');
+      const btn = document.getElementById('odo-toggle-btn');
+
+      if (isOdometerMode) {
+        directEl.classList.add('hidden');
+        odoEl.classList.remove('hidden');
+        btn.textContent = '주행거리 직접 입력으로 전환';
+      } else {
+        directEl.classList.remove('hidden');
+        odoEl.classList.add('hidden');
+        btn.textContent = '누적계기판 입력으로 전환';
+      }
+    }
+
+    function renderDrivingTab() {
+      const monthInput = document.getElementById('drive-filter-month');
+      if (!monthInput.value) monthInput.value = getCurrentMonthStr();
+      const dateInput = document.getElementById('drive-date');
+      if (!dateInput.value) dateInput.value = getTodayStr();
+
+      const selectedMonth = monthInput.value;
+      const selectedYear = selectedMonth.slice(0, 4);
+
+      const monthLogs = state.drivingLogs
+        .filter(d => d.date.startsWith(selectedMonth))
+        .sort((a, b) => b.date.localeCompare(a.date));
+
+      const monthTotal = monthLogs.reduce((s, d) => s + Number(d.distance || 0), 0);
+      const yearTotal = state.drivingLogs
+        .filter(d => d.date.startsWith(selectedYear))
+        .reduce((s, d) => s + Number(d.distance || 0), 0);
+
+      document.getElementById('drive-summary-month').textContent = formatNum(monthTotal, 1);
+      document.getElementById('drive-summary-year-label').textContent = selectedYear;
+      document.getElementById('drive-summary-year').textContent = formatNum(yearTotal, 1);
+
+      const listEl = document.getElementById('driving-list');
+      listEl.innerHTML = '';
+
+      if (monthLogs.length === 0) {
+        listEl.innerHTML = `<div class="bg-kia-card border border-kia-border rounded-2xl p-6 text-center text-xs text-slate-400">선택한 월의 주행 기록이 없습니다.</div>`;
+        return;
+      }
+
+      monthLogs.forEach(log => {
+        const card = document.createElement('div');
+        card.className = 'bg-kia-card border border-kia-border rounded-2xl p-3.5 flex items-center justify-between gap-3';
+        card.innerHTML = `
+          <div class="min-w-0">
+            <p class="text-[11px] text-slate-400">${log.date}</p>
+            <p class="text-sm font-medium text-white truncate mt-0.5">${log.memo || '일반 주행'}</p>
+          </div>
+          <div class="text-right shrink-0 flex items-center gap-3">
+            <span class="text-base font-bold text-sky-400">${formatNum(log.distance, 1)} <span class="text-xs font-normal text-slate-400">km</span></span>
+            <button onclick="deleteDrivingLog('${log.id}')" class="text-xs text-slate-500 hover:text-red-400 p-1">
+              <i class="fa-regular fa-trash-can"></i>
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    function handleAddDriving(e) {
+      e.preventDefault();
+      const date = document.getElementById('drive-date').value;
+      const memo = document.getElementById('drive-memo').value.trim();
+      let distance = 0;
+
+      if (isOdometerMode) {
+        const start = Number(document.getElementById('drive-odo-start').value);
+        const end = Number(document.getElementById('drive-odo-end').value);
+        if (!end || end <= start) {
+          showToast('도착 누적거리가 출발 누적거리보다 커야 합니다.', 'error');
+          return;
+        }
+        distance = Number((end - start).toFixed(1));
+      } else {
+        distance = Number(document.getElementById('drive-distance').value);
+        if (!distance || distance <= 0) {
+          showToast('올바른 주행거리를 입력해 주세요.', 'error');
+          return;
+        }
+      }
+
+      state.drivingLogs.push({ id: generateId(), date, distance, memo });
+      saveState();
+
+      document.getElementById('drive-distance').value = '';
+      document.getElementById('drive-odo-start').value = '';
+      document.getElementById('drive-odo-end').value = '';
+      document.getElementById('drive-memo').value = '';
+      document.getElementById('drive-filter-month').value = date.slice(0, 7);
+
+      renderDrivingTab();
+      showToast('주행 기록이 저장되었습니다.', 'success');
+    }
+
+    function deleteDrivingLog(id) {
+      openConfirmModal('이 주행 기록을 삭제할까요?', () => {
+        state.drivingLogs = state.drivingLogs.filter(d => d.id !== id);
+        saveState();
+        renderDrivingTab();
+        showToast('삭제되었습니다.');
+      });
+    }
+
+    // ================= TAB 4: STATIONS =================
+    function setOperatorChip(name) {
+      document.getElementById('station-operator').value = name;
+    }
+
+    function renderStationsTab() {
+      document.getElementById('station-count').textContent = `${state.stations.length}개`;
+      const listEl = document.getElementById('stations-list');
+      listEl.innerHTML = '';
+
+      if (state.stations.length === 0) {
+        listEl.innerHTML = `<div class="bg-kia-card border border-kia-border rounded-2xl p-6 text-center text-xs text-slate-400">저장된 충전소가 없습니다. 위에서 등록해 주세요.</div>`;
+        return;
+      }
+
+      state.stations.forEach(st => {
+        const card = document.createElement('div');
+        card.className = 'bg-kia-card border border-kia-border rounded-2xl p-3.5 flex items-center justify-between gap-3';
+        card.innerHTML = `
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300">${st.operator}</span>
+              <span class="text-[10px] text-slate-400">${st.speed}kW</span>
+            </div>
+            <p class="text-sm font-semibold text-white truncate">${st.name}</p>
+            <p class="text-xs text-emerald-400 font-medium">${formatNum(st.price)}원 / kWh</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="editStation('${st.id}')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">
+              수정
+            </button>
+            <button onclick="deleteStation('${st.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-xs text-red-400">
+              삭제
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    function handleSaveStation(e) {
+      e.preventDefault();
+      const editId = document.getElementById('station-edit-id').value;
+      const operator = document.getElementById('station-operator').value.trim();
+      const name = document.getElementById('station-name').value.trim();
+      const price = Number(document.getElementById('station-price').value);
+      const speed = Number(document.getElementById('station-speed').value);
+
+      if (editId) {
+        const idx = state.stations.findIndex(s => s.id === editId);
+        if (idx !== -1) {
+          state.stations[idx] = { id: editId, operator, name, price, speed };
+          showToast('충전소 정보가 수정되었습니다.', 'success');
+        }
+      } else {
+        state.stations.push({ id: generateId(), operator, name, price, speed });
+        showToast('새 충전소가 등록되었습니다.', 'success');
+      }
+
+      saveState();
+      resetStationForm();
+      renderStationsTab();
+    }
+
+    function editStation(id) {
+      const st = state.stations.find(s => s.id === id);
+      if (!st) return;
+      document.getElementById('station-edit-id').value = st.id;
+      document.getElementById('station-operator').value = st.operator;
+      document.getElementById('station-name').value = st.name;
+      document.getElementById('station-price').value = st.price;
+      document.getElementById('station-speed').value = st.speed;
+
+      document.getElementById('station-form-title').innerHTML = `<i class="fa-solid fa-pen text-sky-400"></i> 충전소 정보 수정`;
+      document.getElementById('station-submit-btn').textContent = '수정 내용 저장';
+      document.getElementById('station-cancel-edit').classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function resetStationForm() {
+      document.getElementById('station-form').reset();
+      document.getElementById('station-edit-id').value = '';
+      document.getElementById('station-form-title').innerHTML = `<i class="fa-solid fa-charging-station text-emerald-400"></i> 새 충전소 등록`;
+      document.getElementById('station-submit-btn').textContent = '충전소 등록하기';
+      document.getElementById('station-cancel-edit').classList.add('hidden');
+    }
+
+    function deleteStation(id) {
+      openConfirmModal('이 충전소를 목록에서 삭제할까요? (기존 충전 기록은 유지됩니다.)', () => {
+        state.stations = state.stations.filter(s => s.id !== id);
+        saveState();
+        renderStationsTab();
+        showToast('충전소가 삭제되었습니다.');
+      });
+    }
+
+    function resetToSampleData() {
+      openConfirmModal('모든 데이터를 기본 샘플 데이터로 초기화할까요?', () => {
+        state = createSampleState();
+        saveState();
+        switchTab(currentTab);
+        showToast('샘플 데이터로 초기화되었습니다.', 'success');
+      });
+    }
+
+    function clearAllData() {
+      openConfirmModal('저장된 모든 충전소 및 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.', () => {
+        state = {
+          vehicle: { battery: 80, range: 320, doorLocked: true, lastDoorAction: '초기화됨' },
+          stations: [],
+          chargingLogs: [],
+          drivingLogs: []
+        };
+        saveState();
+        switchTab(currentTab);
+        showToast('전체 데이터가 삭제되었습니다.');
+      });
+    }
+
+    // Boot
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      switchTab('home');
+    });
+  </script>
+</body>
+</html>
+```
