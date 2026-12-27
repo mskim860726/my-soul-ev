@@ -99,8 +99,82 @@
       cursor: pointer;
     }
   </style>
+  <!-- Leaflet 지도 UI -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
 </head>
 <body class="font-sans antialiased min-h-screen flex justify-center bg-[#070B14]">
+<!-- 지도 UI 열기 버튼 (기존 메뉴나 하단 바에 배치) -->
+<button onclick="openMapUI()" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold">
+  <i class="fa-solid fa-map-location-dot mr-1"></i> 충전소 지도
+</button>
+
+<!-- 마이클 스타일 충전소 지도 UI 틀 -->
+<div id="mapOverlay" class="fixed inset-0 z-50 hidden bg-slate-900 text-white flex flex-col">
+  <!-- 상단 주소 검색 바 -->
+  <div class="relative z-[1000] flex items-center gap-2 p-3 bg-slate-900/95 border-b border-slate-700">
+    <button onclick="closeMapUI()" class="p-2 text-slate-300 hover:text-white">
+      <i class="fa-solid fa-arrow-left text-lg"></i>
+    </button>
+    <input
+      id="mapSearchInput"
+      type="text"
+      placeholder="주소 또는 충전소명 검색"
+      class="flex-1 bg-slate-800 text-sm text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500"
+      onkeydown="if(event.key==='Enter') searchStations()"
+    />
+    <button onclick="searchStations()" class="px-3 py-2 bg-blue-600 rounded-lg text-sm font-medium">
+      검색
+    </button>
+  </div>
+
+  <!-- 지도 영역 -->
+  <div class="relative flex-1">
+    <div id="evMap" class="w-full h-full"></div>
+
+    <!-- 여기에서 재탐색 버튼 -->
+    <button
+      onclick="refreshNearbyStations()"
+      class="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] bg-slate-800/95 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-lg border border-slate-600 flex items-center gap-1.5"
+    >
+      <i class="fa-solid fa-rotate-right"></i> 여기에서 재탐색
+    </button>
+
+    <!-- 내 위치 이동 버튼 -->
+    <button
+      onclick="moveToMyLocation()"
+      class="absolute bottom-4 right-4 z-[1000] w-10 h-10 bg-slate-800/95 text-white rounded-full shadow-lg border border-slate-600 flex items-center justify-center"
+      title="내 위치로 이동"
+    >
+      <i class="fa-solid fa-crosshairs"></i>
+    </button>
+  </div>
+
+  <!-- 하단 장소 목록 (가까운 장소 / 방문 장소) -->
+  <div class="bg-slate-900 border-t border-slate-700 rounded-t-2xl max-h-[42vh] flex flex-col">
+    <!-- 탭 헤더 -->
+    <div class="flex border-b border-slate-700 px-4">
+      <button
+        id="tabNearby"
+        onclick="switchStationTab('nearby')"
+        class="py-3 mr-6 text-sm font-bold border-b-2 border-blue-500 text-white"
+      >
+        가까운 장소
+      </button>
+      <button
+        id="tabVisited"
+        onclick="switchStationTab('visited')"
+        class="py-3 text-sm font-medium border-b-2 border-transparent text-slate-400"
+      >
+        방문 장소
+      </button>
+    </div>
+
+    <!-- 카드 리스트 -->
+    <div id="stationList" class="overflow-y-auto divide-y divide-slate-800 px-4 pb-4"></div>
+  </div>
+</div>
 
   <!-- Mobile App Container -->
   <div class="w-full max-w-md min-h-screen bg-kia-dark flex flex-col relative shadow-2xl border-x border-slate-800/60">
@@ -1311,6 +1385,151 @@
       navigator.serviceWorker.register('./sw.js');
     }
   </script>
+<script>
+  let evMap = null;
+  let markersLayer = null;
+  let currentTab = 'nearby';
+
+  // 임시 샘플 데이터 (추후 공공 API 및 내 기록으로 교체)
+  const sampleStations = [
+    {
+      name: '예시 충전소 A (에버온)',
+      lat: 37.507,
+      lng: 126.722,
+      distance: '0.12 km',
+      address: '인천 부평구 샘플로 12',
+      status: '완속 5대 가능',
+      provider: '에버온',
+      visited: true,
+      count: 14
+    },
+    {
+      name: '예시 충전소 B (플러그링크)',
+      lat: 37.505,
+      lng: 126.726,
+      distance: '0.35 km',
+      address: '인천 부평구 샘플로 45',
+      status: '완속 2대 가능',
+      provider: '플러그링크',
+      visited: true,
+      count: 6
+    },
+    {
+      name: '예시 충전소 C (차지비)',
+      lat: 37.509,
+      lng: 126.719,
+      distance: '0.48 km',
+      address: '인천 부평구 샘플로 88',
+      status: '급속 1대 가능',
+      provider: '차지비',
+      visited: false,
+      count: 0
+    }
+  ];
+
+  function openMapUI() {
+    document.getElementById('mapOverlay').classList.remove('hidden');
+    if (!evMap) {
+      evMap = L.map('evMap').setView([37.507, 126.722], 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(evMap);
+      markersLayer = L.layerGroup().addTo(evMap);
+    }
+    setTimeout(() => {
+      evMap.invalidateSize();
+      renderStations(sampleStations);
+    }, 150);
+  }
+
+  function closeMapUI() {
+    document.getElementById('mapOverlay').classList.add('hidden');
+  }
+
+  function switchStationTab(tab) {
+    currentTab = tab;
+    const tabNearby = document.getElementById('tabNearby');
+    const tabVisited = document.getElementById('tabVisited');
+
+    if (tab === 'nearby') {
+      tabNearby.className = 'py-3 mr-6 text-sm font-bold border-b-2 border-blue-500 text-white';
+      tabVisited.className = 'py-3 text-sm font-medium border-b-2 border-transparent text-slate-400';
+    } else {
+      tabNearby.className = 'py-3 mr-6 text-sm font-medium border-b-2 border-transparent text-slate-400';
+      tabVisited.className = 'py-3 text-sm font-bold border-b-2 border-blue-500 text-white';
+    }
+    renderStations(sampleStations);
+  }
+
+  function renderStations(list) {
+    const filtered = currentTab === 'visited' ? list.filter(s => s.visited) : list;
+    const container = document.getElementById('stationList');
+    container.innerHTML = '';
+    markersLayer.clearLayers();
+
+    if (filtered.length === 0) {
+      container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">표시할 충전소가 없습니다.</div>';
+      return;
+    }
+
+    filtered.forEach(s => {
+      const marker = L.marker([s.lat, s.lng]).addTo(markersLayer);
+      marker.bindPopup(`<b>${s.name}</b><br/>${s.status}`);
+
+      const card = document.createElement('div');
+      card.className = 'py-3 flex items-center justify-between gap-3';
+      card.innerHTML = `
+        <div class="min-w-0 flex-1" onclick="evMap.setView([${s.lat}, ${s.lng}], 16)">
+          <div class="font-bold text-sm truncate">${s.name}</div>
+          <div class="text-xs text-slate-400 mt-0.5 truncate">${s.distance} · ${s.address}</div>
+          <div class="flex items-center gap-2 mt-1.5">
+            <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold">${s.status}</span>
+            <span class="text-[11px] text-slate-400">내 기록 ${s.count}회</span>
+          </div>
+        </div>
+        <button
+          onclick="selectStationForLog('${s.name}', '${s.provider}')"
+          class="px-3 py-1.5 rounded-lg border border-slate-600 text-xs font-medium text-slate-200 hover:bg-slate-800 shrink-0"
+        >
+          선택
+        </button>
+      `;
+      container.appendChild(card);
+    });
+  }
+
+  function searchStations() {
+    const q = document.getElementById('mapSearchInput').value.trim().toLowerCase();
+    if (!q) {
+      renderStations(sampleStations);
+      return;
+    }
+    const result = sampleStations.filter(
+      s => s.name.toLowerCase().includes(q) || s.address.toLowerCase().includes(q) || s.provider.toLowerCase().includes(q)
+    );
+    renderStations(result);
+  }
+
+  function refreshNearbyStations() {
+    // 추후 지도 중심 좌표(evMap.getCenter())로 공공데이터 API 호출 연결
+    renderStations(sampleStations);
+  }
+
+  function moveToMyLocation() {
+    if (!navigator.geolocation) {
+      alert('이 브라우저는 위치 정보를 지원하지 않습니다.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(pos => {
+      evMap.setView([pos.coords.latitude, pos.coords.longitude], 15);
+    });
+  }
+
+  function selectStationForLog(name, provider) {
+    alert(`선택됨: ${name} (${provider})\n다음 단계에서 충전 기록 입력칸에 자동으로 들어가게 연결할 수 있습니다.`);
+    closeMapUI();
+  }
+</script>
 
 </body>
 </html>
