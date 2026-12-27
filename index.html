@@ -106,12 +106,13 @@
 </head>
 <body class="font-sans antialiased min-h-screen flex justify-center bg-[#070B14]">
 <!-- 지도 UI 열기 버튼 (기존 메뉴나 하단 바에 배치) -->
-<button onclick="openMapUI()" style="position:fixed;right:16px;bottom:84px;z-index:40;" class="px-4 py-2.5 bg-blue-600 text-white rounded-full shadow-lg text-sm font-semibold">
-  <i class="fa-solid fa-map-location-dot mr-1"></i> 충전소 지도
+<button id="stationMapBtn" type="button" onclick="openMapUI()" class="w-full mb-3 py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 shadow">
+  <i class="fa-solid fa-map-location-dot"></i>
+  충전소 지도 열기
 </button>
 
-  <i class="fa-solid fa-map-location-dot mr-1"></i> 충전소 지도
-</button>
+
+  
 
 <!-- 마이클 스타일 충전소 지도 UI 틀 -->
 <div id="mapOverlay" class="fixed inset-0 z-50 hidden bg-slate-900 text-white flex flex-col">
