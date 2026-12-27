@@ -106,7 +106,10 @@
 </head>
 <body class="font-sans antialiased min-h-screen flex justify-center bg-[#070B14]">
 <!-- 지도 UI 열기 버튼 (기존 메뉴나 하단 바에 배치) -->
-<button onclick="openMapUI()" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold">
+<button onclick="openMapUI()" style="position:fixed;right:16px;bottom:84px;z-index:40;" class="px-4 py-2.5 bg-blue-600 text-white rounded-full shadow-lg text-sm font-semibold">
+  <i class="fa-solid fa-map-location-dot mr-1"></i> 충전소 지도
+</button>
+
   <i class="fa-solid fa-map-location-dot mr-1"></i> 충전소 지도
 </button>
 
