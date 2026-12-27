@@ -56,7 +56,6 @@
       overscroll-behavior-y: none;
     }
 
-    /* Hide scrollbar for clean mobile feel */
     ::-webkit-scrollbar {
       width: 4px;
       height: 4px;
@@ -69,7 +68,6 @@
       border-radius: 9999px;
     }
 
-    /* Subtle glow effects */
     .ev-glow {
       box-shadow: 0 0 25px -5px rgba(56, 189, 248, 0.18);
     }
@@ -83,7 +81,6 @@
       padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
     }
 
-    /* Custom range slider */
     input[type=range] {
       -webkit-appearance: none;
       background: #1E293B;
@@ -104,8 +101,8 @@
 </head>
 <body class="font-sans antialiased min-h-screen flex justify-center bg-[#070B14]">
 
-  <!-- 마이클 스타일 충전소 지도 UI 틀 -->
-  <div id="mapOverlay" class="fixed inset-0 z-50 hidden bg-slate-900 text-white flex flex-col">
+  <!-- 마이클 스타일 충전소 지도 UI 틀 (style="display:none;"으로 터치 차단 방지) -->
+  <div id="mapOverlay" style="display: none;" class="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col">
     <!-- 상단 주소 검색 바 -->
     <div class="relative z-[1000] flex items-center gap-2 p-3 bg-slate-900/95 border-b border-slate-700">
       <button onclick="closeMapUI()" class="p-2 text-slate-300 hover:text-white">
@@ -147,7 +144,6 @@
 
     <!-- 하단 장소 목록 (가까운 장소 / 방문 장소) -->
     <div class="bg-slate-900 border-t border-slate-700 rounded-t-2xl max-h-[42vh] flex flex-col">
-      <!-- 탭 헤더 -->
       <div class="flex border-b border-slate-700 px-4">
         <button
           id="tabNearby"
@@ -164,8 +160,6 @@
           방문 장소
         </button>
       </div>
-
-      <!-- 카드 리스트 -->
       <div id="stationList" class="overflow-y-auto divide-y divide-slate-800 px-4 pb-4"></div>
     </div>
   </div>
@@ -551,7 +545,7 @@
     </nav>
 
     <!-- Vehicle Quick Edit Modal -->
-    <div id="vehicle-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div id="vehicle-modal" style="display: none;" class="fixed inset-0 z-50 items-center justify-center bg-black/70 backdrop-blur-sm p-4">
       <div class="w-full max-w-sm bg-kia-card border border-kia-border rounded-3xl p-5 space-y-4 shadow-2xl">
         <div class="flex items-center justify-between">
           <h3 class="text-base font-bold text-white">차량 상태 수동 업데이트</h3>
@@ -582,3 +576,921 @@
       </div>
     </div>
 
+    <!-- Custom Confirm Modal -->
+    <div id="confirm-modal" style="display: none;" class="fixed inset-0 z-50 items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div class="w-full max-w-xs bg-kia-card border border-kia-border rounded-3xl p-5 space-y-4 shadow-2xl text-center">
+        <p id="confirm-message" class="text-sm text-slate-200 leading-relaxed"></p>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="closeConfirmModal()" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 text-sm font-medium">취소</button>
+          <button id="confirm-ok-btn" class="py-2.5 rounded-xl bg-red-500 text-white text-sm font-bold">확인</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 transform -translate-y-2 w-[90%] max-w-sm">
+      <div class="bg-slate-900/95 border border-sky-500/40 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 backdrop-blur-md">
+        <i id="toast-icon" class="fa-solid fa-circle-info text-sky-400"></i>
+        <span id="toast-text">알림 메시지</span>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'my_kia_ev_manager_v1';
+    let state = null;
+    let currentTab = 'home';
+    let chartMode = 'distance';
+    let trendChartInstance = null;
+    let isOdometerMode = false;
+    let confirmCallback = null;
+
+    function getTodayStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getCurrentMonthStr() {
+      return getTodayStr().slice(0, 7);
+    }
+
+    function formatNum(num, decimals = 0) {
+      return Number(num || 0).toLocaleString('ko-KR', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      });
+    }
+
+    function generateId() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
+    function createSampleState() {
+      const curMonth = getCurrentMonthStr();
+      const today = getTodayStr();
+      const [y, m] = curMonth.split('-').map(Number);
+      const prevMonthDate = new Date(y, m - 2, 15);
+      const prevMonth = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
+      return {
+        vehicle: {
+          battery: 78,
+          range: 312,
+          doorLocked: true,
+          lastDoorAction: '초기 설정 (잠김 상태)'
+        },
+        stations: [
+          { id: 'st-1', operator: '에버온', name: '비산동 아파트 지하2층', price: 295, speed: 7 },
+          { id: 'st-2', operator: '플러그링크', name: '안양시청 공영주차장', price: 320, speed: 50 },
+          { id: 'st-3', operator: '환경부', name: '의왕휴게소 급속충전소', price: 347.2, speed: 100 }
+        ],
+        chargingLogs: [
+          { id: 'ch-1', date: `${curMonth}-05`, stationId: 'st-1', operator: '에버온', stationName: '비산동 아파트 지하2층', price: 295, speed: 7, kwh: 32.5, cost: 9588, memo: '심야 완속 충전' },
+          { id: 'ch-2', date: today, stationId: 'st-2', operator: '플러그링크', stationName: '안양시청 공영주차장', price: 320, speed: 50, kwh: 20.0, cost: 6400, memo: '외출 중 급속 충전' },
+          { id: 'ch-3', date: `${prevMonth}-18`, stationId: 'st-1', operator: '에버온', stationName: '비산동 아파트 지하2층', price: 295, speed: 7, kwh: 45.0, cost: 13275, memo: '지난달 완속' }
+        ],
+        drivingLogs: [
+          { id: 'dr-1', date: `${curMonth}-04`, distance: 46.5, memo: '출퇴근 왕복' },
+          { id: 'dr-2', date: today, distance: 68.2, memo: '주말 근교 드라이브' },
+          { id: 'dr-3', date: `${prevMonth}-20`, distance: 120.0, memo: '지난달 장거리' }
+        ]
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          state = JSON.parse(raw);
+          if (!state.vehicle) state.vehicle = createSampleState().vehicle;
+          if (!Array.isArray(state.stations)) state.stations = [];
+          if (!Array.isArray(state.chargingLogs)) state.chargingLogs = [];
+          if (!Array.isArray(state.drivingLogs)) state.drivingLogs = [];
+        } else {
+          state = createSampleState();
+          saveState();
+        }
+      } catch (e) {
+        console.error('Failed to load state:', e);
+        state = createSampleState();
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        showToast('저장 공간에 데이터를 기록하지 못했습니다.', 'error');
+      }
+    }
+
+    let toastTimer = null;
+    function showToast(message, type = 'info') {
+      const toast = document.getElementById('toast');
+      const text = document.getElementById('toast-text');
+      const icon = document.getElementById('toast-icon');
+      text.textContent = message;
+
+      if (type === 'success') {
+        icon.className = 'fa-solid fa-circle-check text-emerald-400';
+      } else if (type === 'error') {
+        icon.className = 'fa-solid fa-triangle-exclamation text-red-400';
+      } else {
+        icon.className = 'fa-solid fa-circle-info text-sky-400';
+      }
+
+      toast.classList.remove('opacity-0', '-translate-y-2');
+      toast.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', '-translate-y-2');
+      }, 2600);
+    }
+
+    function openConfirmModal(message, onConfirm) {
+      document.getElementById('confirm-message').textContent = message;
+      confirmCallback = onConfirm;
+      document.getElementById('confirm-modal').style.display = 'flex';
+    }
+
+    function closeConfirmModal() {
+      document.getElementById('confirm-modal').style.display = 'none';
+      confirmCallback = null;
+    }
+
+    document.getElementById('confirm-ok-btn').addEventListener('click', () => {
+      if (confirmCallback) confirmCallback();
+      closeConfirmModal();
+    });
+
+    function switchTab(tab) {
+      currentTab = tab;
+      ['home', 'charging', 'driving', 'stations'].forEach(t => {
+        const sec = document.getElementById(`tab-${t}`);
+        const nav = document.getElementById(`nav-${t}`);
+        if (!sec || !nav) return;
+        if (t === tab) {
+          sec.classList.remove('hidden');
+          nav.classList.add('text-sky-400', 'bg-sky-500/10');
+          nav.classList.remove('text-slate-400');
+        } else {
+          sec.classList.add('hidden');
+          nav.classList.remove('text-sky-400', 'bg-sky-500/10');
+          nav.classList.add('text-slate-400');
+        }
+      });
+
+      const mapBtn = document.getElementById('stationMapBtn');
+      if (mapBtn) mapBtn.classList.toggle('hidden', tab !== 'stations');
+
+      try {
+        if (tab === 'home') renderHomeTab();
+        if (tab === 'charging') renderChargingTab();
+        if (tab === 'driving') renderDrivingTab();
+        if (tab === 'stations') renderStationsTab();
+      } catch (err) {
+        console.error('Tab render error:', err);
+        showToast('화면 표시 중 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    // ================= TAB 1: HOME =================
+    function renderHomeTab() {
+      const { battery, range, doorLocked, lastDoorAction } = state.vehicle;
+
+      document.getElementById('home-range').textContent = formatNum(range);
+      const batText = document.getElementById('home-battery-text');
+      const batBar = document.getElementById('home-battery-bar');
+      const batIcon = document.getElementById('home-battery-icon');
+
+      batText.textContent = `${battery}%`;
+      batBar.style.width = `${Math.max(0, Math.min(100, battery))}%`;
+
+      if (battery <= 20) {
+        batText.className = 'text-2xl font-bold text-red-400';
+        batIcon.className = 'fa-solid fa-battery-quarter text-red-400 text-xl';
+        batBar.className = 'h-full rounded-full battery-gradient-low transition-all duration-500';
+      } else {
+        batText.className = 'text-2xl font-bold text-emerald-400';
+        batIcon.className = battery >= 85
+          ? 'fa-solid fa-battery-full text-emerald-400 text-xl'
+          : battery >= 55
+          ? 'fa-solid fa-battery-three-quarters text-emerald-400 text-xl'
+          : 'fa-solid fa-battery-half text-emerald-400 text-xl';
+        batBar.className = 'h-full rounded-full battery-gradient transition-all duration-500';
+      }
+
+      const lockBtn = document.getElementById('btn-door-lock');
+      const unlockBtn = document.getElementById('btn-door-unlock');
+      const badge = document.getElementById('door-status-badge');
+
+      if (doorLocked) {
+        badge.textContent = '잠김 상태';
+        badge.className = 'text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+        lockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-inner transition active:scale-95';
+        unlockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-slate-900/70 border-kia-border text-slate-400 hover:text-slate-200 transition active:scale-95';
+      } else {
+        badge.textContent = '열림 상태';
+        badge.className = 'text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30';
+        lockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-slate-900/70 border-kia-border text-slate-400 hover:text-slate-200 transition active:scale-95';
+        unlockBtn.className = 'flex flex-col items-center justify-center gap-1.5 py-3.5 rounded-2xl border bg-amber-500/20 border-amber-500/50 text-amber-300 shadow-inner transition active:scale-95';
+      }
+      document.getElementById('door-last-action').textContent = `최근 제어: ${lastDoorAction || '기록 없음'}`;
+
+      const curMonth = getCurrentMonthStr();
+      const curYear = curMonth.slice(0, 4);
+
+      const monthCharges = state.chargingLogs.filter(c => c.date.startsWith(curMonth));
+      const monthKwh = monthCharges.reduce((sum, c) => sum + Number(c.kwh || 0), 0);
+      const monthCost = monthCharges.reduce((sum, c) => sum + Number(c.cost || 0), 0);
+
+      const monthDist = state.drivingLogs
+        .filter(d => d.date.startsWith(curMonth))
+        .reduce((sum, d) => sum + Number(d.distance || 0), 0);
+      const yearDist = state.drivingLogs
+        .filter(d => d.date.startsWith(curYear))
+        .reduce((sum, d) => sum + Number(d.distance || 0), 0);
+
+      document.getElementById('kpi-month-kwh').textContent = formatNum(monthKwh, 1);
+      document.getElementById('kpi-month-cost').textContent = formatNum(Math.round(monthCost));
+      document.getElementById('kpi-month-dist').textContent = formatNum(monthDist, 1);
+      document.getElementById('kpi-year-dist').textContent = formatNum(yearDist, 1);
+
+      renderTrendChart();
+    }
+
+    function toggleDoor(shouldLock) {
+      state.vehicle.doorLocked = shouldLock;
+      const now = new Date();
+      const timeStr = now.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const actionLabel = shouldLock ? '도어 잠금' : '도어 잠금해제';
+      state.vehicle.lastDoorAction = `${actionLabel} (${timeStr})`;
+      saveState();
+      renderHomeTab();
+      showToast(`${actionLabel} 명령이 전송되었습니다 - 데모 모드`, 'success');
+    }
+
+    function openVehicleEditModal() {
+      document.getElementById('modal-battery-range').value = state.vehicle.battery;
+      document.getElementById('modal-battery-label').textContent = `${state.vehicle.battery}%`;
+      document.getElementById('modal-range-input').value = state.vehicle.range;
+      document.getElementById('vehicle-modal').style.display = 'flex';
+    }
+
+    function closeVehicleEditModal() {
+      document.getElementById('vehicle-modal').style.display = 'none';
+    }
+
+    function saveVehicleStatus() {
+      const battery = Number(document.getElementById('modal-battery-range').value);
+      const range = Math.max(0, Number(document.getElementById('modal-range-input').value) || 0);
+      state.vehicle.battery = battery;
+      state.vehicle.range = range;
+      saveState();
+      closeVehicleEditModal();
+      renderHomeTab();
+      showToast('차량 배터리/주행가능거리가 업데이트되었습니다.', 'success');
+    }
+
+    function switchChartMode(mode) {
+      chartMode = mode;
+      const distBtn = document.getElementById('chart-btn-dist');
+      const costBtn = document.getElementById('chart-btn-cost');
+      if (mode === 'distance') {
+        distBtn.className = 'px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-medium transition';
+        costBtn.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 transition';
+      } else {
+        costBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-medium transition';
+        distBtn.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 transition';
+      }
+      renderTrendChart();
+    }
+
+    function renderTrendChart() {
+      if (typeof Chart === 'undefined') return;
+      const ctx = document.getElementById('trendChart').getContext('2d');
+      const labels = [];
+      const dataValues = [];
+
+      const now = new Date();
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        labels.push(`${d.getMonth() + 1}월`);
+
+        if (chartMode === 'distance') {
+          const sum = state.drivingLogs
+            .filter(item => item.date.startsWith(ym))
+            .reduce((acc, cur) => acc + Number(cur.distance || 0), 0);
+          dataValues.push(Number(sum.toFixed(1)));
+        } else {
+          const sum = state.chargingLogs
+            .filter(item => item.date.startsWith(ym))
+            .reduce((acc, cur) => acc + Number(cur.cost || 0), 0);
+          dataValues.push(Math.round(sum));
+        }
+      }
+
+      if (trendChartInstance) trendChartInstance.destroy();
+
+      trendChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: chartMode === 'distance' ? '주행거리 (km)' : '충전금액 (원)',
+            data: dataValues,
+            backgroundColor: chartMode === 'distance' ? 'rgba(56, 189, 248, 0.75)' : 'rgba(16, 185, 129, 0.75)',
+            borderRadius: 8,
+            borderSkipped: false,
+            maxBarThickness: 28
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0F172A',
+              borderColor: '#334155',
+              borderWidth: 1,
+              titleColor: '#F8FAFC',
+              bodyColor: '#38BDF8',
+              padding: 10,
+              callbacks: {
+                label: (ctx) => chartMode === 'distance'
+                  ? `${formatNum(ctx.raw, 1)} km`
+                  : `${formatNum(ctx.raw)} 원`
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { color: '#94A3B8', font: { size: 11 } }
+            },
+            y: {
+              beginAtZero: true,
+              grid: { color: 'rgba(148, 163, 184, 0.1)' },
+              ticks: {
+                color: '#64748B',
+                font: { size: 10 },
+                callback: (v) => chartMode === 'distance' ? `${v}` : `${Math.round(v / 1000)}천`
+              }
+            }
+          }
+        }
+      });
+    }
+
+    // ================= TAB 2: CHARGING =================
+    function renderChargingTab() {
+      const monthInput = document.getElementById('charge-filter-month');
+      if (!monthInput.value) monthInput.value = getCurrentMonthStr();
+      const dateInput = document.getElementById('charge-date');
+      if (!dateInput.value) dateInput.value = getTodayStr();
+
+      const select = document.getElementById('charge-station-select');
+      const prevVal = select.value;
+      select.innerHTML = '';
+
+      if (state.stations.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '등록된 충전소가 없습니다 (먼저 등록해주세요)';
+        select.appendChild(opt);
+      } else {
+        state.stations.forEach(st => {
+          const opt = document.createElement('option');
+          opt.value = st.id;
+          opt.textContent = `[${st.operator}] ${st.name} (${formatNum(st.price)}원/${st.speed}kW)`;
+          select.appendChild(opt);
+        });
+        if (prevVal && state.stations.some(s => s.id === prevVal)) {
+          select.value = prevVal;
+        }
+      }
+      onSelectStation();
+
+      const selectedMonth = monthInput.value;
+      const logs = state.chargingLogs
+        .filter(c => c.date.startsWith(selectedMonth))
+        .sort((a, b) => b.date.localeCompare(a.date));
+
+      const totalKwh = logs.reduce((s, c) => s + Number(c.kwh || 0), 0);
+      const totalCost = logs.reduce((s, c) => s + Number(c.cost || 0), 0);
+
+      document.getElementById('charge-summary-kwh').textContent = formatNum(totalKwh, 1);
+      document.getElementById('charge-summary-cost').textContent = formatNum(Math.round(totalCost));
+
+      const listEl = document.getElementById('charging-list');
+      listEl.innerHTML = '';
+
+      if (logs.length === 0) {
+        listEl.innerHTML = `<div class="bg-kia-card border border-kia-border rounded-2xl p-6 text-center text-xs text-slate-400">선택한 월의 충전 기록이 없습니다.</div>`;
+        return;
+      }
+
+      logs.forEach(log => {
+        const card = document.createElement('div');
+        card.className = 'bg-kia-card border border-kia-border rounded-2xl p-3.5 flex items-start justify-between gap-3';
+        card.innerHTML = `
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">${log.operator}</span>
+              <span class="text-[10px] text-slate-400">${log.speed}kW</span>
+              <span class="text-[10px] text-slate-500">· ${log.date}</span>
+            </div>
+            <p class="text-sm font-semibold text-white truncate">${log.stationName}</p>
+            ${log.memo ? `<p class="text-[11px] text-slate-400">${log.memo}</p>` : ''}
+          </div>
+          <div class="text-right shrink-0 flex flex-col items-end gap-1">
+            <p class="text-sm font-bold text-emerald-400">${formatNum(Math.round(log.cost))}원</p>
+            <p class="text-[11px] text-slate-300">${formatNum(log.kwh, 1)} kWh</p>
+            <button onclick="deleteChargingLog('${log.id}')" class="text-[11px] text-slate-500 hover:text-red-400 mt-1 px-1">
+              <i class="fa-regular fa-trash-can"></i> 삭제
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    function getSelectedStation() {
+      const id = document.getElementById('charge-station-select').value;
+      return state.stations.find(s => s.id === id) || null;
+    }
+
+    function onSelectStation() {
+      const st = getSelectedStation();
+      const info = document.getElementById('selected-station-info');
+      if (!st) {
+        info.innerHTML = `<span class="text-amber-400">충전소 관리 탭에서 충전소를 먼저 등록해 주세요.</span>`;
+        return;
+      }
+      info.innerHTML = `
+        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700">${st.operator}</span>
+        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-emerald-300 border border-slate-700">단가 ${formatNum(st.price)}원/kWh</span>
+        <span class="px-2 py-0.5 rounded-md bg-slate-800 text-sky-300 border border-slate-700">속도 ${st.speed}kW</span>
+      `;
+      calcChargeFromKwh();
+    }
+
+    function calcChargeFromKwh() {
+      const st = getSelectedStation();
+      const kwh = Number(document.getElementById('charge-kwh').value);
+      if (st && kwh > 0) {
+        document.getElementById('charge-cost').value = Math.round(kwh * Number(st.price));
+      }
+    }
+
+    function calcChargeFromCost() {
+      const st = getSelectedStation();
+      const cost = Number(document.getElementById('charge-cost').value);
+      if (st && Number(st.price) > 0 && cost > 0) {
+        document.getElementById('charge-kwh').value = (cost / Number(st.price)).toFixed(2);
+      }
+    }
+
+    function handleAddCharging(e) {
+      e.preventDefault();
+      const st = getSelectedStation();
+      if (!st) {
+        showToast('먼저 충전소를 등록하고 선택해 주세요.', 'error');
+        return;
+      }
+      const date = document.getElementById('charge-date').value;
+      const kwh = Number(document.getElementById('charge-kwh').value);
+      const cost = Number(document.getElementById('charge-cost').value);
+      const memo = document.getElementById('charge-memo').value.trim();
+
+      state.chargingLogs.push({
+        id: generateId(),
+        date,
+        stationId: st.id,
+        operator: st.operator,
+        stationName: st.name,
+        price: st.price,
+        speed: st.speed,
+        kwh,
+        cost,
+        memo
+      });
+      saveState();
+
+      document.getElementById('charge-kwh').value = '';
+      document.getElementById('charge-cost').value = '';
+      document.getElementById('charge-memo').value = '';
+      document.getElementById('charge-filter-month').value = date.slice(0, 7);
+
+      renderChargingTab();
+      showToast('충전 기록이 저장되었습니다.', 'success');
+    }
+
+    function deleteChargingLog(id) {
+      openConfirmModal('이 충전 기록을 삭제할까요?', () => {
+        state.chargingLogs = state.chargingLogs.filter(c => c.id !== id);
+        saveState();
+        renderChargingTab();
+        showToast('삭제되었습니다.');
+      });
+    }
+
+    // ================= TAB 3: DRIVING =================
+    function toggleOdometerMode() {
+      isOdometerMode = !isOdometerMode;
+      const directEl = document.getElementById('drive-mode-direct');
+      const odoEl = document.getElementById('drive-mode-odo');
+      const btn = document.getElementById('odo-toggle-btn');
+
+      if (isOdometerMode) {
+        directEl.classList.add('hidden');
+        odoEl.classList.remove('hidden');
+        btn.textContent = '주행거리 직접 입력으로 전환';
+      } else {
+        directEl.classList.remove('hidden');
+        odoEl.classList.add('hidden');
+        btn.textContent = '누적계기판 입력으로 전환';
+      }
+    }
+
+    function renderDrivingTab() {
+      const monthInput = document.getElementById('drive-filter-month');
+      if (!monthInput.value) monthInput.value = getCurrentMonthStr();
+      const dateInput = document.getElementById('drive-date');
+      if (!dateInput.value) dateInput.value = getTodayStr();
+
+      const selectedMonth = monthInput.value;
+      const selectedYear = selectedMonth.slice(0, 4);
+
+      const monthLogs = state.drivingLogs
+        .filter(d => d.date.startsWith(selectedMonth))
+        .sort((a, b) => b.date.localeCompare(a.date));
+
+      const monthTotal = monthLogs.reduce((s, d) => s + Number(d.distance || 0), 0);
+      const yearTotal = state.drivingLogs
+        .filter(d => d.date.startsWith(selectedYear))
+        .reduce((s, d) => s + Number(d.distance || 0), 0);
+
+      document.getElementById('drive-summary-month').textContent = formatNum(monthTotal, 1);
+      document.getElementById('drive-summary-year-label').textContent = selectedYear;
+      document.getElementById('drive-summary-year').textContent = formatNum(yearTotal, 1);
+
+      const listEl = document.getElementById('driving-list');
+      listEl.innerHTML = '';
+
+      if (monthLogs.length === 0) {
+        listEl.innerHTML = `<div class="bg-kia-card border border-kia-border rounded-2xl p-6 text-center text-xs text-slate-400">선택한 월의 주행 기록이 없습니다.</div>`;
+        return;
+      }
+
+      monthLogs.forEach(log => {
+        const card = document.createElement('div');
+        card.className = 'bg-kia-card border border-kia-border rounded-2xl p-3.5 flex items-center justify-between gap-3';
+        card.innerHTML = `
+          <div class="min-w-0">
+            <p class="text-[11px] text-slate-400">${log.date}</p>
+            <p class="text-sm font-medium text-white truncate mt-0.5">${log.memo || '일반 주행'}</p>
+          </div>
+          <div class="text-right shrink-0 flex items-center gap-3">
+            <span class="text-base font-bold text-sky-400">${formatNum(log.distance, 1)} <span class="text-xs font-normal text-slate-400">km</span></span>
+            <button onclick="deleteDrivingLog('${log.id}')" class="text-xs text-slate-500 hover:text-red-400 p-1">
+              <i class="fa-regular fa-trash-can"></i>
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    function handleAddDriving(e) {
+      e.preventDefault();
+      const date = document.getElementById('drive-date').value;
+      const memo = document.getElementById('drive-memo').value.trim();
+      let distance = 0;
+
+      if (isOdometerMode) {
+        const start = Number(document.getElementById('drive-odo-start').value);
+        const end = Number(document.getElementById('drive-odo-end').value);
+        if (!end || end <= start) {
+          showToast('도착 누적거리가 출발 누적거리보다 커야 합니다.', 'error');
+          return;
+        }
+        distance = Number((end - start).toFixed(1));
+      } else {
+        distance = Number(document.getElementById('drive-distance').value);
+        if (!distance || distance <= 0) {
+          showToast('올바른 주행거리를 입력해 주세요.', 'error');
+          return;
+        }
+      }
+
+      state.drivingLogs.push({ id: generateId(), date, distance, memo });
+      saveState();
+
+      document.getElementById('drive-distance').value = '';
+      document.getElementById('drive-odo-start').value = '';
+      document.getElementById('drive-odo-end').value = '';
+      document.getElementById('drive-memo').value = '';
+      document.getElementById('drive-filter-month').value = date.slice(0, 7);
+
+      renderDrivingTab();
+      showToast('주행 기록이 저장되었습니다.', 'success');
+    }
+
+    function deleteDrivingLog(id) {
+      openConfirmModal('이 주행 기록을 삭제할까요?', () => {
+        state.drivingLogs = state.drivingLogs.filter(d => d.id !== id);
+        saveState();
+        renderDrivingTab();
+        showToast('삭제되었습니다.');
+      });
+    }
+
+    // ================= TAB 4: STATIONS =================
+    function setOperatorChip(name) {
+      document.getElementById('station-operator').value = name;
+    }
+
+    function renderStationsTab() {
+      document.getElementById('station-count').textContent = `${state.stations.length}개`;
+      const listEl = document.getElementById('stations-list');
+      listEl.innerHTML = '';
+
+      if (state.stations.length === 0) {
+        listEl.innerHTML = `<div class="bg-kia-card border border-kia-border rounded-2xl p-6 text-center text-xs text-slate-400">저장된 충전소가 없습니다. 위에서 등록해 주세요.</div>`;
+        return;
+      }
+
+      state.stations.forEach(st => {
+        const card = document.createElement('div');
+        card.className = 'bg-kia-card border border-kia-border rounded-2xl p-3.5 flex items-center justify-between gap-3';
+        card.innerHTML = `
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300">${st.operator}</span>
+              <span class="text-[10px] text-slate-400">${st.speed}kW</span>
+            </div>
+            <p class="text-sm font-semibold text-white truncate">${st.name}</p>
+            <p class="text-xs text-emerald-400 font-medium">${formatNum(st.price)}원 / kWh</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="editStation('${st.id}')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">
+              수정
+            </button>
+            <button onclick="deleteStation('${st.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-xs text-red-400">
+              삭제
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    }
+
+    function handleSaveStation(e) {
+      e.preventDefault();
+      const editId = document.getElementById('station-edit-id').value;
+      const operator = document.getElementById('station-operator').value.trim();
+      const name = document.getElementById('station-name').value.trim();
+      const price = Number(document.getElementById('station-price').value);
+      const speed = Number(document.getElementById('station-speed').value);
+
+      if (editId) {
+        const idx = state.stations.findIndex(s => s.id === editId);
+        if (idx !== -1) {
+          state.stations[idx] = { id: editId, operator, name, price, speed };
+          showToast('충전소 정보가 수정되었습니다.', 'success');
+        }
+      } else {
+        state.stations.push({ id: generateId(), operator, name, price, speed });
+        showToast('새 충전소가 등록되었습니다.', 'success');
+      }
+
+      saveState();
+      resetStationForm();
+      renderStationsTab();
+    }
+
+    function editStation(id) {
+      const st = state.stations.find(s => s.id === id);
+      if (!st) return;
+      document.getElementById('station-edit-id').value = st.id;
+      document.getElementById('station-operator').value = st.operator;
+      document.getElementById('station-name').value = st.name;
+      document.getElementById('station-price').value = st.price;
+      document.getElementById('station-speed').value = st.speed;
+
+      document.getElementById('station-form-title').innerHTML = `<i class="fa-solid fa-pen text-sky-400"></i> 충전소 정보 수정`;
+      document.getElementById('station-submit-btn').textContent = '수정 내용 저장';
+      document.getElementById('station-cancel-edit').classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function resetStationForm() {
+      document.getElementById('station-form').reset();
+      document.getElementById('station-edit-id').value = '';
+      document.getElementById('station-form-title').innerHTML = `<i class="fa-solid fa-charging-station text-emerald-400"></i> 새 충전소 등록`;
+      document.getElementById('station-submit-btn').textContent = '충전소 등록하기';
+      document.getElementById('station-cancel-edit').classList.add('hidden');
+    }
+
+    function deleteStation(id) {
+      openConfirmModal('이 충전소를 목록에서 삭제할까요? (기존 충전 기록은 유지됩니다.)', () => {
+        state.stations = state.stations.filter(s => s.id !== id);
+        saveState();
+        renderStationsTab();
+        showToast('충전소가 삭제되었습니다.');
+      });
+    }
+
+    function resetToSampleData() {
+      openConfirmModal('모든 데이터를 기본 샘플 데이터로 초기화할까요?', () => {
+        state = createSampleState();
+        saveState();
+        switchTab(currentTab);
+        showToast('샘플 데이터로 초기화되었습니다.', 'success');
+      });
+    }
+
+    function clearAllData() {
+      openConfirmModal('저장된 모든 충전소 및 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.', () => {
+        state = {
+          vehicle: { battery: 80, range: 320, doorLocked: true, lastDoorAction: '초기화됨' },
+          stations: [],
+          chargingLogs: [],
+          drivingLogs: []
+        };
+        saveState();
+        switchTab(currentTab);
+        showToast('전체 데이터가 삭제되었습니다.');
+      });
+    }
+
+    // ================= MAP OVERLAY =================
+    let evMap = null;
+    let markersLayer = null;
+    let mapStationTab = 'nearby';
+
+    const sampleStations = [
+      {
+        name: '예시 충전소 A (에버온)',
+        lat: 37.507,
+        lng: 126.722,
+        distance: '0.12 km',
+        address: '인천 부평구 샘플로 12',
+        status: '완속 5대 가능',
+        provider: '에버온',
+        visited: true,
+        count: 14
+      },
+      {
+        name: '예시 충전소 B (플러그링크)',
+        lat: 37.505,
+        lng: 126.726,
+        distance: '0.35 km',
+        address: '인천 부평구 샘플로 45',
+        status: '완속 2대 가능',
+        provider: '플러그링크',
+        visited: true,
+        count: 6
+      },
+      {
+        name: '예시 충전소 C (차지비)',
+        lat: 37.509,
+        lng: 126.719,
+        distance: '0.48 km',
+        address: '인천 부평구 샘플로 88',
+        status: '급속 1대 가능',
+        provider: '차지비',
+        visited: false,
+        count: 0
+      }
+    ];
+
+    function openMapUI() {
+      const overlay = document.getElementById('mapOverlay');
+      if (!overlay) return;
+      overlay.style.display = 'flex';
+
+      try {
+        if (typeof L !== 'undefined' && !evMap) {
+          evMap = L.map('evMap').setView([37.507, 126.722], 15);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap'
+          }).addTo(evMap);
+          markersLayer = L.layerGroup().addTo(evMap);
+        }
+        setTimeout(() => {
+          if (evMap) evMap.invalidateSize();
+          renderStations(sampleStations);
+        }, 150);
+      } catch (err) {
+        console.error('Map init error:', err);
+        renderStations(sampleStations);
+      }
+    }
+
+    function closeMapUI() {
+      const overlay = document.getElementById('mapOverlay');
+      if (overlay) overlay.style.display = 'none';
+    }
+
+    function switchStationTab(tab) {
+      mapStationTab = tab;
+      const tabNearby = document.getElementById('tabNearby');
+      const tabVisited = document.getElementById('tabVisited');
+
+      if (tab === 'nearby') {
+        tabNearby.className = 'py-3 mr-6 text-sm font-bold border-b-2 border-blue-500 text-white';
+        tabVisited.className = 'py-3 text-sm font-medium border-b-2 border-transparent text-slate-400';
+      } else {
+        tabNearby.className = 'py-3 mr-6 text-sm font-medium border-b-2 border-transparent text-slate-400';
+        tabVisited.className = 'py-3 text-sm font-bold border-b-2 border-blue-500 text-white';
+      }
+      renderStations(sampleStations);
+    }
+
+    function renderStations(list) {
+      const filtered = mapStationTab === 'visited' ? list.filter(s => s.visited) : list;
+      const container = document.getElementById('stationList');
+      container.innerHTML = '';
+      if (markersLayer) markersLayer.clearLayers();
+
+      if (filtered.length === 0) {
+        container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">표시할 충전소가 없습니다.</div>';
+        return;
+      }
+
+      filtered.forEach(s => {
+        if (markersLayer && typeof L !== 'undefined') {
+          const marker = L.marker([s.lat, s.lng]).addTo(markersLayer);
+          marker.bindPopup(`<b>${s.name}</b><br/>${s.status}`);
+        }
+
+        const card = document.createElement('div');
+        card.className = 'py-3 flex items-center justify-between gap-3';
+        card.innerHTML = `
+          <div class="min-w-0 flex-1" onclick="if(evMap) evMap.setView([${s.lat}, ${s.lng}], 16)">
+            <div class="font-bold text-sm truncate">${s.name}</div>
+            <div class="text-xs text-slate-400 mt-0.5 truncate">${s.distance} · ${s.address}</div>
+            <div class="flex items-center gap-2 mt-1.5">
+              <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold">${s.status}</span>
+              <span class="text-[11px] text-slate-400">내 기록 ${s.count}회</span>
+            </div>
+          </div>
+          <button
+            onclick="selectStationForLog('${s.name}', '${s.provider}')"
+            class="px-3 py-1.5 rounded-lg border border-slate-600 text-xs font-medium text-slate-200 hover:bg-slate-800 shrink-0"
+          >
+            선택
+          </button>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function searchStations() {
+      const q = document.getElementById('mapSearchInput').value.trim().toLowerCase();
+      if (!q) {
+        renderStations(sampleStations);
+        return;
+      }
+      const result = sampleStations.filter(
+        s => s.name.toLowerCase().includes(q) || s.address.toLowerCase().includes(q) || s.provider.toLowerCase().includes(q)
+      );
+      renderStations(result);
+    }
+
+    function refreshNearbyStations() {
+      renderStations(sampleStations);
+    }
+
+    function moveToMyLocation() {
+      if (!navigator.geolocation) {
+        showToast('이 브라우저는 위치 정보를 지원하지 않습니다.', 'error');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(pos => {
+        if (evMap) evMap.setView([pos.coords.latitude, pos.coords.longitude], 15);
+      });
+    }
+
+    function selectStationForLog(name, provider) {
+      showToast(`선택됨: ${name} (${provider})`, 'success');
+      closeMapUI();
+    }
+
+    // Boot
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      switchTab('home');
+    });
+  </script>
+</body>
+</html>
