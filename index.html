@@ -1549,7 +1549,7 @@
           };
         })
         .sort((a, b) => a.distanceKm - b.distanceKm)
-        .slice(0, 60);
+      
     }
 
     function setChargerFilter(mode) {
@@ -1602,17 +1602,19 @@
     }
 
     function applyFilterAndRender() {
-      const filtered = lastLoadedStations.filter(st => {
-        if (chargerFilter === 'slow') return st.hasSlow;
-        if (chargerFilter === 'fast') {
-          if (!st.hasFast) return false;
-          if (fastTypeFilter === 'combo') return st.hasCombo;
-          if (fastTypeFilter === 'chademo') return st.hasChademo;
-          if (fastTypeFilter === 'ac3') return st.hasAc3;
+      const filtered = lastLoadedStations
+        .filter(st => {
+          if (chargerFilter === 'slow') return st.hasSlow;
+          if (chargerFilter === 'fast') {
+            if (!st.hasFast) return false;
+            if (fastTypeFilter === 'combo') return st.hasCombo;
+            if (fastTypeFilter === 'chademo') return st.hasChademo;
+            if (fastTypeFilter === 'ac3') return st.hasAc3;
+            return true;
+          }
           return true;
-        }
-        return true;
-      });
+        })
+        .slice(0, 60);
       renderStations(filtered);
     }
 
