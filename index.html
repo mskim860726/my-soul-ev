@@ -1356,6 +1356,7 @@
     let markersLayer = null;
     let mapStationTab = 'nearby';
     let chargerFilter = 'all'; // 'all' | 'slow' | 'fast'
+    let fastTypeFilter = 'all'; // 'all' | 'combo' | 'chademo' | 'ac3'
     let lastLoadedStations = [];
     let lastSearchCoords = { lat: 37.494, lng: 126.676 }; // 기본 중심(인천 서구 부근)
 
@@ -1382,8 +1383,14 @@
       return '상태 확인 필요';
     }
 
-    function isSlowCharger(chgerType) {
-      return String(chgerType) === '02';
+    function parseChargerTypeFlags(chgerType) {
+      const code = String(chgerType || '').padStart(2, '0');
+      return {
+        slow: code === '02',
+        chademo: ['01', '03', '05', '06'].includes(code),
+        ac3: ['03', '06', '07'].includes(code),
+        combo: ['04', '05', '06'].includes(code)
+      };
     }
 
     function parseChargerItems(rawText) {
@@ -1449,6 +1456,10 @@
           lng,
           hasSlow,
           hasFast,
+          hasChademo: hasFast,
+          hasCombo: hasFast,
+          hasAc3: false,
+          fastTypesLabel: '',
           distance: `${dist.toFixed(2)} km`,
           address: item.lastDate ? `최근 방문 ${item.lastDate}` : '저장된 충전소',
           status: `${speedVal}kW · 누적 ${item.totalKwh.toFixed(1)}kWh`,
@@ -1477,7 +1488,8 @@
 
         const key = row.statId || `${row.statNm}_${lat}_${lng}`;
         const dist = calcDistanceKm(centerLat, centerLng, lat, lng);
-        const isSlow = isSlowCharger(row.chgerType);
+        const flags = parseChargerTypeFlags(row.chgerType);
+        const isFast = flags.chademo || flags.ac3 || flags.combo;
         const isAvail = String(row.stat) === '2';
 
         const cur = grouped.get(key) || {
@@ -1490,6 +1502,9 @@
           distance: `${dist.toFixed(2)} km`,
           hasSlow: false,
           hasFast: false,
+          hasChademo: false,
+          hasAc3: false,
+          hasCombo: false,
           slowAvail: 0,
           fastAvail: 0,
           rawStat: mapChargerStatText(row.stat),
@@ -1497,12 +1512,15 @@
           count: 0
         };
 
-        if (isSlow) cur.hasSlow = true;
-        else cur.hasFast = true;
+        if (flags.slow) cur.hasSlow = true;
+        if (isFast) cur.hasFast = true;
+        if (flags.chademo) cur.hasChademo = true;
+        if (flags.ac3) cur.hasAc3 = true;
+        if (flags.combo) cur.hasCombo = true;
 
         if (isAvail) {
-          if (isSlow) cur.slowAvail += 1;
-          else cur.fastAvail += 1;
+          if (flags.slow) cur.slowAvail += 1;
+          else if (isFast) cur.fastAvail += 1;
         }
         grouped.set(key, cur);
       });
@@ -1516,15 +1534,21 @@
           if (st.slowAvail > 0) statusParts.push(`완속 ${st.slowAvail}대 가능`);
           if (st.fastAvail > 0) statusParts.push(`급속 ${st.fastAvail}대 가능`);
 
+          const fastLabels = [];
+          if (st.hasCombo) fastLabels.push('DC콤보');
+          if (st.hasChademo) fastLabels.push('차데모');
+          if (st.hasAc3) fastLabels.push('AC3상');
+
           return {
             ...st,
+            fastTypesLabel: fastLabels.join('·'),
             status: statusParts.length > 0 ? statusParts.join(' · ') : st.rawStat,
             visited: Boolean(hit),
             count: hit ? hit.count : 0
           };
         })
         .sort((a, b) => a.distanceKm - b.distanceKm)
-        .slice(0, 50);
+        .slice(0, 60);
     }
 
     function setChargerFilter(mode) {
@@ -1536,19 +1560,56 @@
       };
       Object.entries(btnMap).forEach(([key, el]) => {
         if (!el) return;
-        if (key === mode) {
-          el.className = 'px-2 py-1 rounded-md bg-blue-600 text-white font-semibold';
-        } else {
-          el.className = 'px-2 py-1 rounded-md text-slate-400';
-        }
+        el.className = key === mode
+          ? 'px-2 py-1 rounded-md bg-blue-600 text-white font-semibold'
+          : 'px-2 py-1 rounded-md text-slate-400';
       });
+
+      const fastBar = document.getElementById('fastTypeFilterBar');
+      if (fastBar) {
+        if (mode === 'fast') {
+          fastBar.classList.remove('hidden');
+        } else {
+          fastBar.classList.add('hidden');
+          fastTypeFilter = 'all';
+          updateFastTypeButtons();
+        }
+      }
+
       applyFilterAndRender();
+    }
+
+    function setFastTypeFilter(type) {
+      fastTypeFilter = type;
+      updateFastTypeButtons();
+      applyFilterAndRender();
+    }
+
+    function updateFastTypeButtons() {
+      const btnMap = {
+        all: document.getElementById('fastTypeAll'),
+        combo: document.getElementById('fastTypeCombo'),
+        chademo: document.getElementById('fastTypeChademo'),
+        ac3: document.getElementById('fastTypeAc3')
+      };
+      Object.entries(btnMap).forEach(([key, el]) => {
+        if (!el) return;
+        el.className = key === fastTypeFilter
+          ? 'px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40 font-semibold shrink-0'
+          : 'px-2.5 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700 shrink-0';
+      });
     }
 
     function applyFilterAndRender() {
       const filtered = lastLoadedStations.filter(st => {
         if (chargerFilter === 'slow') return st.hasSlow;
-        if (chargerFilter === 'fast') return st.hasFast;
+        if (chargerFilter === 'fast') {
+          if (!st.hasFast) return false;
+          if (fastTypeFilter === 'combo') return st.hasCombo;
+          if (fastTypeFilter === 'chademo') return st.hasChademo;
+          if (fastTypeFilter === 'ac3') return st.hasAc3;
+          return true;
+        }
         return true;
       });
       renderStations(filtered);
@@ -1650,8 +1711,9 @@
           <div class="min-w-0 flex-1" onclick="if(evMap) evMap.setView([${s.lat}, ${s.lng}], 16)">
             <div class="font-bold text-sm truncate">${escapeHtml(s.name)}</div>
             <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(s.distance)} · ${escapeHtml(s.address)}</div>
-            <div class="flex items-center gap-2 mt-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap mt-1.5">
               <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold">${escapeHtml(s.status)}</span>
+              ${s.fastTypesLabel ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px]">${escapeHtml(s.fastTypesLabel)}</span>` : ''}
               <span class="text-[11px] text-slate-400">내 기록 ${Number(s.count || 0)}회</span>
             </div>
           </div>
@@ -1740,12 +1802,10 @@
     function selectStationForLog(name, provider, defaultSpeed = 7) {
       if (!state || !Array.isArray(state.stations)) return;
 
-      // 1) 기존 저장 목록에 있으면 바로 선택
       let matched = state.stations.find(s => s.name === name || name.includes(s.name) || s.name.includes(name));
 
-      // 2) 없으면 자동 등록 후 바로 연결
       if (!matched) {
-        const defaultPrice = defaultSpeed > 11 ? 347.2 : 295; // 급속/완속 기본 단가(추후 충전소 탭에서 수정 가능)
+        const defaultPrice = defaultSpeed > 11 ? 347.2 : 295;
         matched = {
           id: generateId(),
           operator: provider || '기타',
@@ -1769,7 +1829,6 @@
         onSelectStation();
       }
     }
-
     // Boot
     window.addEventListener('DOMContentLoaded', () => {
       loadState();
