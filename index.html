@@ -112,7 +112,7 @@
         id="mapSearchInput"
         type="text"
         placeholder="주소 또는 충전소명 검색"
-        class="flex-1 bg-slate-800 text-sm text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500"
+        class="flex-1 min-w-0 bg-slate-800 text-sm text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500"
         onkeydown="if(event.key==='Enter') searchStations()"
       />
       <button onclick="searchStations()" class="px-3 py-2 bg-blue-600 rounded-lg text-sm font-medium">
@@ -1435,7 +1435,7 @@
 
     async function getNearbyStations(centerLat, centerLng) {
       const zcode = guessRegionZcode(centerLat, centerLng);
-      const url = `${EV_PROXY_URL}?zcode=${encodeURIComponent(zcode)}&pageNo=1&numOfRows=100`;
+      const url = `${EV_PROXY_URL}?zcode=${encodeURIComponent(zcode)}&pageNo=1&numOfRows=999`;
 
       const res = await fetch(url);
       if (!res.ok) {
