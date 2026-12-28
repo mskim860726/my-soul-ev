@@ -1,6 +1,6 @@
 {
-  "name": "마이 기아 EV 매니저",
-  "short_name": "마이 기아 EV",
+  "name": "어디서충전",
+  "short_name": "어디서충전",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0B1120",
