@@ -1363,17 +1363,15 @@
     let hasAutoLocatedOnMapOpen = false;
     let selectedStationKey = null;
     const markerByKey = new Map();
-let myLocationMarker = null;
+    let myLocationMarker = null;
     let myLocationCircle = null;
 
     function updateMyLocationMarker(lat, lng, accuracy = 30) {
       if (!evMap || typeof L === 'undefined') return;
 
-      // 이전 내 위치 마커/반경 제거
       if (myLocationMarker) evMap.removeLayer(myLocationMarker);
       if (myLocationCircle) evMap.removeLayer(myLocationCircle);
 
-      // 오차 범위 반투명 원
       myLocationCircle = L.circle([lat, lng], {
         radius: Math.min(Math.max(accuracy, 20), 200),
         color: '#EF4444',
@@ -1383,7 +1381,6 @@ let myLocationMarker = null;
         interactive: false
       }).addTo(evMap);
 
-      // 내 위치 중심 점
       myLocationMarker = L.circleMarker([lat, lng], {
         radius: 8,
         color: '#FFFFFF',
@@ -1394,6 +1391,7 @@ let myLocationMarker = null;
         .addTo(evMap)
         .bindPopup('<b>내 현재 위치</b>');
     }
+
     function getStationKey(st) {
       return st.stationId || `${st.name}_${st.lat}_${st.lng}`;
     }
@@ -1811,6 +1809,7 @@ let myLocationMarker = null;
       list.forEach(s => {
         const key = getStationKey(s);
         const isSelected = key === selectedStationKey;
+        const providerLabel = s.provider || '기타';
 
         if (markersLayer && typeof L !== 'undefined' && typeof s.lat === 'number') {
           const marker = L.circleMarker([s.lat, s.lng], {
@@ -1820,13 +1819,13 @@ let myLocationMarker = null;
             fillColor: isSelected ? '#10B981' : '#38BDF8',
             fillOpacity: 0.95
           }).addTo(markersLayer);
-          marker.bindPopup(`<b>${escapeHtml(s.name)}</b><br/>${escapeHtml(s.status)}`);
+          marker.bindPopup(`<b>${escapeHtml(s.name)}</b><br/><span style="color:#64748b;font-size:11px;">${escapeHtml(providerLabel)}</span><br/>${escapeHtml(s.status)}`);
           markerByKey.set(key, marker);
           if (isSelected) marker.openPopup();
         }
 
         const safeName = encodeURIComponent(s.name);
-        const safeProvider = encodeURIComponent(s.provider || '');
+        const safeProvider = encodeURIComponent(providerLabel);
         const defaultSpeed = s.hasSlow && !s.hasFast ? 7 : (s.hasFast ? 50 : 7);
 
         const card = document.createElement('div');
@@ -1838,6 +1837,7 @@ let myLocationMarker = null;
             <div class="font-bold text-sm truncate">${escapeHtml(s.name)}</div>
             <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(s.distance)} · ${escapeHtml(s.address)}</div>
             <div class="flex items-center gap-1.5 flex-wrap mt-1.5">
+              <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold">${escapeHtml(providerLabel)}</span>
               <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold">${escapeHtml(s.status)}</span>
               ${s.fastTypesLabel ? `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px]">${escapeHtml(s.fastTypesLabel)}</span>` : ''}
               <span class="text-[11px] text-slate-400">내 기록 ${Number(s.count || 0)}회</span>
@@ -1951,9 +1951,6 @@ let myLocationMarker = null;
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
           lastSearchCoords = { lat, lng };
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          lastSearchCoords = { lat, lng };
           updateMyLocationMarker(lat, lng, pos.coords.accuracy);
           if (evMap) evMap.setView([lat, lng], 15);
           await renderCurrentMapTab();
@@ -2000,4 +1997,4 @@ let myLocationMarker = null;
     });
   </script>
 </body>
-</html>
+</html>   
