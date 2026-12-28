@@ -111,7 +111,7 @@
       <input
         id="mapSearchInput"
         type="text"
-        placeholder="주소 또는 충전소명 검색"
+        placeholder="주소, 아파트·건물명 또는 충전소명 검색"
         class="flex-1 min-w-0 bg-slate-800 text-sm text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500"
         onkeydown="if(event.key==='Enter') searchStations()"
       />
@@ -181,7 +181,7 @@
       <!-- 카드 리스트 -->
       <div id="stationList" class="overflow-y-auto divide-y divide-slate-800 px-4 pb-4"></div>
     </div>
-    </div>
+  </div>
 
   <!-- Mobile App Container -->
   <div class="w-full max-w-md min-h-screen bg-kia-dark flex flex-col relative shadow-2xl border-x border-slate-800/60">
@@ -1360,6 +1360,47 @@
     let fastTypeFilter = 'all'; // 'all' | 'combo' | 'chademo' | 'ac3'
     let lastLoadedStations = [];
     let lastSearchCoords = { lat: 37.494, lng: 126.676 }; // 기본 중심(인천 서구 부근)
+    let hasAutoLocatedOnMapOpen = false;
+    let selectedStationKey = null;
+    const markerByKey = new Map();
+
+    function getStationKey(st) {
+      return st.stationId || `${st.name}_${st.lat}_${st.lng}`;
+    }
+
+    function normalizeSearchText(v) {
+      return String(v || '').toLowerCase().replace(/\s+/g, '');
+    }
+
+    function scoreStationMatch(st, query) {
+      const q = normalizeSearchText(query);
+      if (!q) return 0;
+      const name = normalizeSearchText(st.name);
+      const addr = normalizeSearchText(st.address);
+      const provider = normalizeSearchText(st.provider);
+
+      let score = 0;
+      if (name === q) score += 100;
+      else if (name.startsWith(q)) score += 70;
+      else if (name.includes(q)) score += 50;
+
+      if (addr.includes(q)) score += 25;
+      if (provider.includes(q)) score += 15;
+      return score;
+    }
+
+    function focusStationOnMap(st, openPopup = true) {
+      if (!st) return;
+      selectedStationKey = getStationKey(st);
+      lastSearchCoords = { lat: st.lat, lng: st.lng };
+      if (evMap && typeof st.lat === 'number' && typeof st.lng === 'number') {
+        evMap.setView([st.lat, st.lng], 16);
+      }
+      const marker = markerByKey.get(selectedStationKey);
+      if (marker && openPopup) {
+        marker.openPopup();
+      }
+    }
 
     function calcDistanceKm(lat1, lng1, lat2, lng2) {
       const toRad = (v) => (v * Math.PI) / 180;
@@ -1548,8 +1589,7 @@
             count: hit ? hit.count : 0
           };
         })
-        .sort((a, b) => a.distanceKm - b.distanceKm)
-      
+        .sort((a, b) => a.distanceKm - b.distanceKm);
     }
 
     function setChargerFilter(mode) {
@@ -1618,6 +1658,21 @@
       renderStations(filtered);
     }
 
+    function getCurrentPositionPromise(options = {}) {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation not supported'));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 7000,
+          maximumAge: 60000,
+          ...options
+        });
+      });
+    }
+
     function openMapUI() {
       const overlay = document.getElementById('mapOverlay');
       if (!overlay) return;
@@ -1631,12 +1686,31 @@
           }).addTo(evMap);
           markersLayer = L.layerGroup().addTo(evMap);
         }
+
         setTimeout(async () => {
-          if (evMap) {
-            evMap.invalidateSize();
+          if (evMap) evMap.invalidateSize();
+
+          if (!hasAutoLocatedOnMapOpen) {
+            hasAutoLocatedOnMapOpen = true;
+            try {
+              const pos = await getCurrentPositionPromise();
+              lastSearchCoords = {
+                lat: pos.coords.latitude,
+                lng: pos.coords.longitude
+              };
+              if (evMap) evMap.setView([lastSearchCoords.lat, lastSearchCoords.lng], 15);
+            } catch (geoErr) {
+              console.warn('Auto GPS fallback:', geoErr);
+              if (evMap) {
+                const c = evMap.getCenter();
+                lastSearchCoords = { lat: c.lat, lng: c.lng };
+              }
+            }
+          } else if (evMap) {
             const c = evMap.getCenter();
             lastSearchCoords = { lat: c.lat, lng: c.lng };
           }
+
           await renderCurrentMapTab();
         }, 150);
       } catch (err) {
@@ -1691,6 +1765,7 @@
     function renderStations(list) {
       const container = document.getElementById('stationList');
       container.innerHTML = '';
+      markerByKey.clear();
       if (markersLayer) markersLayer.clearLayers();
 
       if (!list || list.length === 0) {
@@ -1699,9 +1774,20 @@
       }
 
       list.forEach(s => {
+        const key = getStationKey(s);
+        const isSelected = key === selectedStationKey;
+
         if (markersLayer && typeof L !== 'undefined' && typeof s.lat === 'number') {
-          const marker = L.marker([s.lat, s.lng]).addTo(markersLayer);
+          const marker = L.circleMarker([s.lat, s.lng], {
+            radius: isSelected ? 11 : 7,
+            color: isSelected ? '#38BDF8' : '#0F172A',
+            weight: isSelected ? 3 : 1.5,
+            fillColor: isSelected ? '#10B981' : '#38BDF8',
+            fillOpacity: 0.95
+          }).addTo(markersLayer);
           marker.bindPopup(`<b>${escapeHtml(s.name)}</b><br/>${escapeHtml(s.status)}`);
+          markerByKey.set(key, marker);
+          if (isSelected) marker.openPopup();
         }
 
         const safeName = encodeURIComponent(s.name);
@@ -1709,9 +1795,11 @@
         const defaultSpeed = s.hasSlow && !s.hasFast ? 7 : (s.hasFast ? 50 : 7);
 
         const card = document.createElement('div');
-        card.className = 'py-3 flex items-center justify-between gap-3';
+        card.className = isSelected
+          ? 'py-3 px-2.5 my-1 rounded-xl bg-sky-500/15 border border-sky-400 flex items-center justify-between gap-3'
+          : 'py-3 flex items-center justify-between gap-3';
         card.innerHTML = `
-          <div class="min-w-0 flex-1" onclick="if(evMap) evMap.setView([${s.lat}, ${s.lng}], 16)">
+          <div class="min-w-0 flex-1" onclick="selectedStationKey='${escapeHtml(key)}'; renderStations(lastLoadedStations); focusStationOnMap({lat:${s.lat},lng:${s.lng},name:'${escapeHtml(s.name).replace(/'/g, '')}',status:'${escapeHtml(s.status).replace(/'/g, '')}',stationId:'${escapeHtml(s.stationId || '')}'}, true)">
             <div class="font-bold text-sm truncate">${escapeHtml(s.name)}</div>
             <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(s.distance)} · ${escapeHtml(s.address)}</div>
             <div class="flex items-center gap-1.5 flex-wrap mt-1.5">
@@ -1743,40 +1831,73 @@
       const input = document.getElementById('mapSearchInput');
       const q = input ? input.value.trim() : '';
       if (!q) {
+        selectedStationKey = null;
         await renderCurrentMapTab();
         return;
       }
 
-      const localMatches = getVisitedStationsFromLogs().filter(
-        s => s.name.toLowerCase().includes(q.toLowerCase()) || s.provider.toLowerCase().includes(q.toLowerCase())
+      const pool = [...lastLoadedStations, ...getVisitedStationsFromLogs()];
+      const uniquePool = Array.from(
+        new Map(pool.map(item => [getStationKey(item), item])).values()
       );
 
-      try {
-        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kr&q=${encodeURIComponent(q)}`;
-        const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          const lat = parseFloat(data[0].lat);
-          const lng = parseFloat(data[0].lon);
-          lastSearchCoords = { lat, lng };
-          if (evMap) evMap.setView([lat, lng], 15);
-          await switchStationTab('nearby');
-          showToast(`"${q}" 위치로 이동했습니다.`, 'success');
-          return;
+      let ranked = uniquePool
+        .map(st => ({ st, score: scoreStationMatch(st, q) }))
+        .filter(x => x.score > 0)
+        .sort((a, b) => b.score - a.score || (a.st.distanceKm ?? 999) - (b.st.distanceKm ?? 999));
+
+      let geocoded = null;
+      if (ranked.length === 0) {
+        try {
+          const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kr&q=${encodeURIComponent(q)}`;
+          const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
+          const data = await res.json();
+          if (Array.isArray(data) && data.length > 0) {
+            geocoded = { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+            lastSearchCoords = geocoded;
+            if (evMap) evMap.setView([geocoded.lat, geocoded.lng], 15);
+
+            mapStationTab = 'nearby';
+            lastLoadedStations = await getNearbyStations(geocoded.lat, geocoded.lng);
+
+            ranked = lastLoadedStations
+              .map(st => ({
+                st,
+                score: scoreStationMatch(st, q) + Math.max(0, 20 - calcDistanceKm(geocoded.lat, geocoded.lng, st.lat, st.lng) * 5)
+              }))
+              .filter(x => scoreStationMatch(x.st, q) > 0)
+              .sort((a, b) => b.score - a.score);
+          }
+        } catch (err) {
+          console.warn('Geocoding fallback:', err);
         }
-      } catch (err) {
-        console.warn('Geocoding fallback:', err);
       }
 
-      if (localMatches.length > 0) {
-        lastLoadedStations = localMatches;
-        applyFilterAndRender();
+      if (ranked.length > 0) {
+        const matchedKeys = new Set(ranked.map(x => getStationKey(x.st)));
+        const topStation = ranked[0].st;
+        selectedStationKey = getStationKey(topStation);
+
+        const ordered = [
+          ...ranked.map(x => x.st),
+          ...lastLoadedStations.filter(st => !matchedKeys.has(getStationKey(st)))
+        ];
+        renderStations(ordered.slice(0, 60));
+        focusStationOnMap(topStation, true);
+        showToast(`"${topStation.name}"을(를) 선택했습니다.`, 'success');
+        return;
+      }
+
+      if (geocoded) {
+        await switchStationTab('nearby');
+        showToast(`"${q}" 위치로 이동했습니다. 일치하는 충전소명은 목록에서 선택해 주세요.`, 'info');
       } else {
-        showToast('검색 결과를 찾지 못했습니다. 동·구·도로명으로 다시 시도해 보세요.', 'info');
+        showToast('검색 결과를 찾지 못했습니다. 아파트명·건물명·동 이름으로 다시 시도해 보세요.', 'info');
       }
     }
 
     async function refreshNearbyStations() {
+      selectedStationKey = null;
       if (evMap) {
         const c = evMap.getCenter();
         lastSearchCoords = { lat: c.lat, lng: c.lng };
@@ -1832,6 +1953,7 @@
         onSelectStation();
       }
     }
+
     // Boot
     window.addEventListener('DOMContentLoaded', () => {
       loadState();
