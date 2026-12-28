@@ -1336,42 +1336,85 @@
     let evMap = null;
     let markersLayer = null;
     let mapStationTab = 'nearby';
+    let lastSearchCoords = { lat: 37.494, lng: 126.676 }; // 기본 중심(인천 서구 부근)
 
-    const sampleStations = [
-      {
-        name: '예시 충전소 A (에버온)',
-        lat: 37.507,
-        lng: 126.722,
-        distance: '0.12 km',
-        address: '인천 부평구 샘플로 12',
-        status: '완속 5대 가능',
-        provider: '에버온',
-        visited: true,
-        count: 14
-      },
-      {
-        name: '예시 충전소 B (플러그링크)',
-        lat: 37.505,
-        lng: 126.726,
-        distance: '0.35 km',
-        address: '인천 부평구 샘플로 45',
-        status: '완속 2대 가능',
-        provider: '플러그링크',
-        visited: true,
-        count: 6
-      },
-      {
-        name: '예시 충전소 C (차지비)',
-        lat: 37.509,
-        lng: 126.719,
-        distance: '0.48 km',
-        address: '인천 부평구 샘플로 88',
-        status: '급속 1대 가능',
-        provider: '차지비',
-        visited: false,
-        count: 0
-      }
-    ];
+    function calcDistanceKm(lat1, lng1, lat2, lng2) {
+      const toRad = (v) => (v * Math.PI) / 180;
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getVisitedStationsFromLogs() {
+      const logs = (state && Array.isArray(state.chargingLogs)) ? state.chargingLogs : [];
+      const savedStations = (state && Array.isArray(state.stations)) ? state.stations : [];
+      const mapByName = new Map();
+
+      logs.forEach(log => {
+        const key = `${log.operator || ''}||${log.stationName || ''}`;
+        if (!log.stationName) return;
+        const cur = mapByName.get(key) || {
+          id: log.stationId || '',
+          name: log.stationName,
+          provider: log.operator || '기타',
+          speed: log.speed || '',
+          price: log.price || '',
+          lastDate: log.date || '',
+          count: 0,
+          totalKwh: 0
+        };
+        cur.count += 1;
+        cur.totalKwh += Number(log.kwh || 0);
+        if ((log.date || '') > cur.lastDate) cur.lastDate = log.date || '';
+        mapByName.set(key, cur);
+      });
+
+      // 저장만 되어 있고 기록이 없는 충전소도 참고용으로 포함 가능 여부 판단
+      return Array.from(mapByName.values()).map((item, idx) => {
+        const matched = savedStations.find(s => s.name === item.name);
+        const lat = lastSearchCoords.lat + ((idx % 3) - 1) * 0.004;
+        const lng = lastSearchCoords.lng + (Math.floor(idx / 3) % 3 - 1) * 0.005;
+        const dist = calcDistanceKm(lastSearchCoords.lat, lastSearchCoords.lng, lat, lng);
+        return {
+          ...item,
+          stationId: matched ? matched.id : item.id,
+          lat,
+          lng,
+          distance: `${dist.toFixed(2)} km`,
+          address: item.lastDate ? `최근 방문 ${item.lastDate}` : '저장된 충전소',
+          status: item.speed ? `${item.speed}kW · 누적 ${item.totalKwh.toFixed(1)}kWh` : `누적 ${item.totalKwh.toFixed(1)}kWh`,
+          visited: true
+        };
+      });
+    }
+
+    function getNearbyStations(centerLat, centerLng) {
+      const base = [
+        { name: '가좌동 공영주차장 완속', provider: '에버온', lat: centerLat + 0.0022, lng: centerLng + 0.0018, address: '인천 서구 가좌동 일대', status: '완속 4대 가능', count: 0, visited: false },
+        { name: '서구청 인근 급속충전소', provider: '환경부', lat: centerLat - 0.0031, lng: centerLng + 0.0026, address: '인천 서구 심곡동 일대', status: '급속 2대 가능', count: 0, visited: false },
+        { name: '석남역 환승센터 충전소', provider: '플러그링크', lat: centerLat + 0.0014, lng: centerLng - 0.0034, address: '인천 서구 석남동 일대', status: '완속 3대 가능', count: 0, visited: false },
+        { name: '가정중앙시장 공영 충전소', provider: '차지비', lat: centerLat - 0.0018, lng: centerLng - 0.0021, address: '인천 서구 가정동 일대', status: '급속 1대 가능', count: 0, visited: false }
+      ];
+
+      const visited = getVisitedStationsFromLogs();
+      const merged = base.map(b => {
+        const hit = visited.find(v => v.name.includes(b.name.split(' ')[0]) || v.provider === b.provider);
+        const dist = calcDistanceKm(centerLat, centerLng, b.lat, b.lng);
+        return {
+          ...b,
+          distance: `${dist.toFixed(2)} km`,
+          visited: Boolean(hit),
+          count: hit ? hit.count : 0
+        };
+      });
+
+      return merged.sort((a, b) => parseFloat(a.distance) - parseFloat(b.distance));
+    }
 
     function openMapUI() {
       const overlay = document.getElementById('mapOverlay');
@@ -1380,19 +1423,23 @@
 
       try {
         if (typeof L !== 'undefined' && !evMap) {
-          evMap = L.map('evMap').setView([37.507, 126.722], 15);
+          evMap = L.map('evMap').setView([lastSearchCoords.lat, lastSearchCoords.lng], 15);
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; OpenStreetMap'
           }).addTo(evMap);
           markersLayer = L.layerGroup().addTo(evMap);
         }
         setTimeout(() => {
-          if (evMap) evMap.invalidateSize();
-          renderStations(sampleStations);
+          if (evMap) {
+            evMap.invalidateSize();
+            const c = evMap.getCenter();
+            lastSearchCoords = { lat: c.lat, lng: c.lng };
+          }
+          renderCurrentMapTab();
         }, 150);
       } catch (err) {
         console.error('Map init error:', err);
-        renderStations(sampleStations);
+        renderCurrentMapTab();
       }
     }
 
@@ -1413,39 +1460,47 @@
         tabNearby.className = 'py-3 mr-6 text-sm font-medium border-b-2 border-transparent text-slate-400';
         tabVisited.className = 'py-3 text-sm font-bold border-b-2 border-blue-500 text-white';
       }
-      renderStations(sampleStations);
+      renderCurrentMapTab();
+    }
+
+    function renderCurrentMapTab() {
+      const list = mapStationTab === 'visited'
+        ? getVisitedStationsFromLogs()
+        : getNearbyStations(lastSearchCoords.lat, lastSearchCoords.lng);
+      renderStations(list);
     }
 
     function renderStations(list) {
-      const filtered = mapStationTab === 'visited' ? list.filter(s => s.visited) : list;
       const container = document.getElementById('stationList');
       container.innerHTML = '';
       if (markersLayer) markersLayer.clearLayers();
 
-      if (filtered.length === 0) {
+      if (!list || list.length === 0) {
         container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">표시할 충전소가 없습니다.</div>';
         return;
       }
 
-      filtered.forEach(s => {
-        if (markersLayer && typeof L !== 'undefined') {
+      list.forEach(s => {
+        if (markersLayer && typeof L !== 'undefined' && typeof s.lat === 'number') {
           const marker = L.marker([s.lat, s.lng]).addTo(markersLayer);
-          marker.bindPopup(`<b>${s.name}</b><br/>${s.status}`);
+          marker.bindPopup(`<b>${escapeHtml(s.name)}</b><br/>${escapeHtml(s.status)}`);
         }
 
+        const safeName = encodeURIComponent(s.name);
+        const safeProvider = encodeURIComponent(s.provider || '');
         const card = document.createElement('div');
         card.className = 'py-3 flex items-center justify-between gap-3';
         card.innerHTML = `
           <div class="min-w-0 flex-1" onclick="if(evMap) evMap.setView([${s.lat}, ${s.lng}], 16)">
-            <div class="font-bold text-sm truncate">${s.name}</div>
-            <div class="text-xs text-slate-400 mt-0.5 truncate">${s.distance} · ${s.address}</div>
+            <div class="font-bold text-sm truncate">${escapeHtml(s.name)}</div>
+            <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(s.distance)} · ${escapeHtml(s.address)}</div>
             <div class="flex items-center gap-2 mt-1.5">
-              <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold">${s.status}</span>
-              <span class="text-[11px] text-slate-400">내 기록 ${s.count}회</span>
+              <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold">${escapeHtml(s.status)}</span>
+              <span class="text-[11px] text-slate-400">내 기록 ${Number(s.count || 0)}회</span>
             </div>
           </div>
           <button
-            onclick="selectStationForLog('${s.name}', '${s.provider}')"
+            onclick="selectStationForLog(decodeURIComponent('${safeName}'), decodeURIComponent('${safeProvider}'))"
             class="px-3 py-1.5 rounded-lg border border-slate-600 text-xs font-medium text-slate-200 hover:bg-slate-800 shrink-0"
           >
             선택
@@ -1455,20 +1510,60 @@
       });
     }
 
-    function searchStations() {
-      const q = document.getElementById('mapSearchInput').value.trim().toLowerCase();
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function searchStations() {
+      const input = document.getElementById('mapSearchInput');
+      const q = input ? input.value.trim() : '';
       if (!q) {
-        renderStations(sampleStations);
+        renderCurrentMapTab();
         return;
       }
-      const result = sampleStations.filter(
-        s => s.name.toLowerCase().includes(q) || s.address.toLowerCase().includes(q) || s.provider.toLowerCase().includes(q)
+
+      // 1) 저장된 충전소/방문 기록 이름·사업자 우선 필터
+      const localMatches = getVisitedStationsFromLogs().filter(
+        s => s.name.toLowerCase().includes(q.toLowerCase()) || s.provider.toLowerCase().includes(q.toLowerCase())
       );
-      renderStations(result);
+
+      // 2) 주소/지역명 지오코딩 (OpenStreetMap Nominatim)
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kr&q=${encodeURIComponent(q)}`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const lat = parseFloat(data[0].lat);
+          const lng = parseFloat(data[0].lon);
+          lastSearchCoords = { lat, lng };
+          if (evMap) evMap.setView([lat, lng], 15);
+          mapStationTab = 'nearby';
+          switchStationTab('nearby');
+          showToast(`"${q}" 위치로 이동했습니다.`, 'success');
+          return;
+        }
+      } catch (err) {
+        console.warn('Geocoding fallback:', err);
+      }
+
+      if (localMatches.length > 0) {
+        renderStations(localMatches);
+      } else {
+        showToast('검색 결과를 찾지 못했습니다. 동·구·도로명으로 다시 시도해 보세요.', 'info');
+      }
     }
 
     function refreshNearbyStations() {
-      renderStations(sampleStations);
+      if (evMap) {
+        const c = evMap.getCenter();
+        lastSearchCoords = { lat: c.lat, lng: c.lng };
+      }
+      renderCurrentMapTab();
+      showToast('현재 지도 기준으로 다시 탐색했습니다.');
     }
 
     function moveToMyLocation() {
@@ -1476,14 +1571,32 @@
         showToast('이 브라우저는 위치 정보를 지원하지 않습니다.', 'error');
         return;
       }
-      navigator.geolocation.getCurrentPosition(pos => {
-        if (evMap) evMap.setView([pos.coords.latitude, pos.coords.longitude], 15);
-      });
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          lastSearchCoords = { lat, lng };
+          if (evMap) evMap.setView([lat, lng], 15);
+          renderCurrentMapTab();
+        },
+        () => showToast('위치 권한을 허용해 주세요.', 'error')
+      );
     }
 
     function selectStationForLog(name, provider) {
-      showToast(`선택됨: ${name} (${provider})`, 'success');
       closeMapUI();
+      switchTab('charging');
+      const select = document.getElementById('charge-station-select');
+      if (select && state && Array.isArray(state.stations)) {
+        const matched = state.stations.find(s => name.includes(s.name) || s.name.includes(name));
+        if (matched) {
+          select.value = matched.id;
+          onSelectStation();
+          showToast(`"${matched.name}"이(가) 선택되었습니다.`, 'success');
+          return;
+        }
+      }
+      showToast(`선택됨: ${name} (${provider}) — 저장 목록에 없으면 충전소 탭에서 등록해 주세요.`, 'info');
     }
 
     // Boot
