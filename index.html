@@ -143,26 +143,31 @@
     </div>
 
     <!-- 하단 장소 목록 (가까운 장소 / 방문 장소) -->
-    <div class="bg-slate-900 border-t border-slate-700 rounded-t-2xl max-h-[42vh] flex flex-col">
-      <div class="flex border-b border-slate-700 px-4">
-        <button
-          id="tabNearby"
-          onclick="switchStationTab('nearby')"
-          class="py-3 mr-6 text-sm font-bold border-b-2 border-blue-500 text-white"
-        >
-          가까운 장소
-        </button>
-        <button
-          id="tabVisited"
-          onclick="switchStationTab('visited')"
-          class="py-3 text-sm font-medium border-b-2 border-transparent text-slate-400"
-        >
-          방문 장소
-        </button>
+    <div class="flex items-center justify-between border-b border-slate-700 px-4">
+        <div class="flex">
+          <button
+            id="tabNearby"
+            onclick="switchStationTab('nearby')"
+            class="py-3 mr-5 text-sm font-bold border-b-2 border-blue-500 text-white"
+          >
+            가까운 장소
+          </button>
+          <button
+            id="tabVisited"
+            onclick="switchStationTab('visited')"
+            class="py-3 text-sm font-medium border-b-2 border-transparent text-slate-400"
+          >
+            방문 장소
+          </button>
+        </div>
+
+        <!-- 완속/급속 필터 -->
+        <div class="flex items-center gap-1 bg-slate-800 p-0.5 rounded-lg text-[11px]">
+          <button id="filterAll" onclick="setChargerFilter('all')" class="px-2 py-1 rounded-md bg-blue-600 text-white font-semibold">전체</button>
+          <button id="filterSlow" onclick="setChargerFilter('slow')" class="px-2 py-1 rounded-md text-slate-400">완속</button>
+          <button id="filterFast" onclick="setChargerFilter('fast')" class="px-2 py-1 rounded-md text-slate-400">급속</button>
+        </div>
       </div>
-      <div id="stationList" class="overflow-y-auto divide-y divide-slate-800 px-4 pb-4"></div>
-    </div>
-  </div>
 
   <!-- Mobile App Container -->
   <div class="w-full max-w-md min-h-screen bg-kia-dark flex flex-col relative shadow-2xl border-x border-slate-800/60">
@@ -1337,6 +1342,8 @@
     let evMap = null;
     let markersLayer = null;
     let mapStationTab = 'nearby';
+    let chargerFilter = 'all'; // 'all' | 'slow' | 'fast'
+    let lastLoadedStations = [];
     let lastSearchCoords = { lat: 37.494, lng: 126.676 }; // 기본 중심(인천 서구 부근)
 
     function calcDistanceKm(lat1, lng1, lat2, lng2) {
@@ -1352,7 +1359,6 @@
     }
 
     function guessRegionZcode(lat, lng) {
-      // 인천 권역 대략 범위, 그 외 수도권/내륙은 경기(41) 기본값
       if (lat >= 37.34 && lat <= 37.65 && lng >= 126.35 && lng <= 126.78) return '28';
       return '41';
     }
@@ -1403,8 +1409,8 @@
           id: log.stationId || '',
           name: log.stationName,
           provider: log.operator || '기타',
-          speed: log.speed || '',
-          price: log.price || '',
+          speed: Number(log.speed) || 7,
+          price: Number(log.price) || 0,
           lastDate: log.date || '',
           count: 0,
           totalKwh: 0
@@ -1417,6 +1423,9 @@
 
       return Array.from(mapByName.values()).map((item, idx) => {
         const matched = savedStations.find(s => s.name === item.name);
+        const speedVal = matched ? Number(matched.speed) : item.speed;
+        const hasSlow = speedVal <= 11;
+        const hasFast = speedVal > 11;
         const lat = lastSearchCoords.lat + ((idx % 3) - 1) * 0.004;
         const lng = lastSearchCoords.lng + (Math.floor(idx / 3) % 3 - 1) * 0.005;
         const dist = calcDistanceKm(lastSearchCoords.lat, lastSearchCoords.lng, lat, lng);
@@ -1425,9 +1434,11 @@
           stationId: matched ? matched.id : item.id,
           lat,
           lng,
+          hasSlow,
+          hasFast,
           distance: `${dist.toFixed(2)} km`,
           address: item.lastDate ? `최근 방문 ${item.lastDate}` : '저장된 충전소',
-          status: item.speed ? `${item.speed}kW · 누적 ${item.totalKwh.toFixed(1)}kWh` : `누적 ${item.totalKwh.toFixed(1)}kWh`,
+          status: `${speedVal}kW · 누적 ${item.totalKwh.toFixed(1)}kWh`,
           visited: true
         };
       });
@@ -1453,6 +1464,7 @@
 
         const key = row.statId || `${row.statNm}_${lat}_${lng}`;
         const dist = calcDistanceKm(centerLat, centerLng, lat, lng);
+        const isSlow = isSlowCharger(row.chgerType);
         const isAvail = String(row.stat) === '2';
 
         const cur = grouped.get(key) || {
@@ -1463,6 +1475,8 @@
           address: row.addr || '주소 정보 없음',
           distanceKm: dist,
           distance: `${dist.toFixed(2)} km`,
+          hasSlow: false,
+          hasFast: false,
           slowAvail: 0,
           fastAvail: 0,
           rawStat: mapChargerStatText(row.stat),
@@ -1470,8 +1484,11 @@
           count: 0
         };
 
+        if (isSlow) cur.hasSlow = true;
+        else cur.hasFast = true;
+
         if (isAvail) {
-          if (isSlowCharger(row.chgerType)) cur.slowAvail += 1;
+          if (isSlow) cur.slowAvail += 1;
           else cur.fastAvail += 1;
         }
         grouped.set(key, cur);
@@ -1494,7 +1511,34 @@
           };
         })
         .sort((a, b) => a.distanceKm - b.distanceKm)
-        .slice(0, 30);
+        .slice(0, 50);
+    }
+
+    function setChargerFilter(mode) {
+      chargerFilter = mode;
+      const btnMap = {
+        all: document.getElementById('filterAll'),
+        slow: document.getElementById('filterSlow'),
+        fast: document.getElementById('filterFast')
+      };
+      Object.entries(btnMap).forEach(([key, el]) => {
+        if (!el) return;
+        if (key === mode) {
+          el.className = 'px-2 py-1 rounded-md bg-blue-600 text-white font-semibold';
+        } else {
+          el.className = 'px-2 py-1 rounded-md text-slate-400';
+        }
+      });
+      applyFilterAndRender();
+    }
+
+    function applyFilterAndRender() {
+      const filtered = lastLoadedStations.filter(st => {
+        if (chargerFilter === 'slow') return st.hasSlow;
+        if (chargerFilter === 'fast') return st.hasFast;
+        return true;
+      });
+      renderStations(filtered);
     }
 
     function openMapUI() {
@@ -1535,10 +1579,10 @@
       const tabVisited = document.getElementById('tabVisited');
 
       if (tab === 'nearby') {
-        tabNearby.className = 'py-3 mr-6 text-sm font-bold border-b-2 border-blue-500 text-white';
+        tabNearby.className = 'py-3 mr-5 text-sm font-bold border-b-2 border-blue-500 text-white';
         tabVisited.className = 'py-3 text-sm font-medium border-b-2 border-transparent text-slate-400';
       } else {
-        tabNearby.className = 'py-3 mr-6 text-sm font-medium border-b-2 border-transparent text-slate-400';
+        tabNearby.className = 'py-3 mr-5 text-sm font-medium border-b-2 border-transparent text-slate-400';
         tabVisited.className = 'py-3 text-sm font-bold border-b-2 border-blue-500 text-white';
       }
       await renderCurrentMapTab();
@@ -1546,7 +1590,8 @@
 
     async function renderCurrentMapTab() {
       if (mapStationTab === 'visited') {
-        renderStations(getVisitedStationsFromLogs());
+        lastLoadedStations = getVisitedStationsFromLogs();
+        applyFilterAndRender();
         return;
       }
 
@@ -1556,11 +1601,12 @@
       }
 
       try {
-        const list = await getNearbyStations(lastSearchCoords.lat, lastSearchCoords.lng);
-        renderStations(list);
+        lastLoadedStations = await getNearbyStations(lastSearchCoords.lat, lastSearchCoords.lng);
+        applyFilterAndRender();
       } catch (err) {
         console.error('Station API error:', err);
         showToast('실제 충전소 조회에 실패했습니다. Worker 응답을 확인해 주세요.', 'error');
+        lastLoadedStations = [];
         renderStations([]);
       }
     }
@@ -1571,7 +1617,7 @@
       if (markersLayer) markersLayer.clearLayers();
 
       if (!list || list.length === 0) {
-        container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">표시할 충전소가 없습니다.</div>';
+        container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">조건에 맞는 충전소가 없습니다.</div>';
         return;
       }
 
@@ -1583,6 +1629,8 @@
 
         const safeName = encodeURIComponent(s.name);
         const safeProvider = encodeURIComponent(s.provider || '');
+        const defaultSpeed = s.hasSlow && !s.hasFast ? 7 : (s.hasFast ? 50 : 7);
+
         const card = document.createElement('div');
         card.className = 'py-3 flex items-center justify-between gap-3';
         card.innerHTML = `
@@ -1595,7 +1643,7 @@
             </div>
           </div>
           <button
-            onclick="selectStationForLog(decodeURIComponent('${safeName}'), decodeURIComponent('${safeProvider}'))"
+            onclick="selectStationForLog(decodeURIComponent('${safeName}'), decodeURIComponent('${safeProvider}'), ${defaultSpeed})"
             class="px-3 py-1.5 rounded-lg border border-slate-600 text-xs font-medium text-slate-200 hover:bg-slate-800 shrink-0"
           >
             선택
@@ -1643,7 +1691,8 @@
       }
 
       if (localMatches.length > 0) {
-        renderStations(localMatches);
+        lastLoadedStations = localMatches;
+        applyFilterAndRender();
       } else {
         showToast('검색 결과를 찾지 못했습니다. 동·구·도로명으로 다시 시도해 보세요.', 'info');
       }
@@ -1675,20 +1724,37 @@
       );
     }
 
-    function selectStationForLog(name, provider) {
+    function selectStationForLog(name, provider, defaultSpeed = 7) {
+      if (!state || !Array.isArray(state.stations)) return;
+
+      // 1) 기존 저장 목록에 있으면 바로 선택
+      let matched = state.stations.find(s => s.name === name || name.includes(s.name) || s.name.includes(name));
+
+      // 2) 없으면 자동 등록 후 바로 연결
+      if (!matched) {
+        const defaultPrice = defaultSpeed > 11 ? 347.2 : 295; // 급속/완속 기본 단가(추후 충전소 탭에서 수정 가능)
+        matched = {
+          id: generateId(),
+          operator: provider || '기타',
+          name: name,
+          price: defaultPrice,
+          speed: defaultSpeed
+        };
+        state.stations.push(matched);
+        saveState();
+        showToast(`"${name}"이(가) 자동 등록되고 선택되었습니다. 단가는 충전소 탭에서 수정할 수 있습니다.`, 'success');
+      } else {
+        showToast(`"${matched.name}"이(가) 선택되었습니다.`, 'success');
+      }
+
       closeMapUI();
       switchTab('charging');
+
       const select = document.getElementById('charge-station-select');
-      if (select && state && Array.isArray(state.stations)) {
-        const matched = state.stations.find(s => name.includes(s.name) || s.name.includes(name));
-        if (matched) {
-          select.value = matched.id;
-          onSelectStation();
-          showToast(`"${matched.name}"이(가) 선택되었습니다.`, 'success');
-          return;
-        }
+      if (select) {
+        select.value = matched.id;
+        onSelectStation();
       }
-      showToast(`선택됨: ${name} (${provider}) — 저장 목록에 없으면 충전소 탭에서 등록해 주세요.`, 'info');
     }
     // Boot
     window.addEventListener('DOMContentLoaded', () => {
