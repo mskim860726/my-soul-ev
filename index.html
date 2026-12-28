@@ -1366,6 +1366,83 @@
     let myLocationMarker = null;
     let myLocationCircle = null;
 
+    // 전국 17개 시/도 zcode 매핑 테이블
+    const SIDO_ZCODE_MAP = [
+      { keys: ['서울특별시', '서울시', '서울'], zcode: '11' },
+      { keys: ['부산광역시', '부산시', '부산'], zcode: '26' },
+      { keys: ['대구광역시', '대구시', '대구'], zcode: '27' },
+      { keys: ['인천광역시', '인천시', '인천'], zcode: '28' },
+      { keys: ['광주광역시', '광주시', '광주'], zcode: '29' },
+      { keys: ['대전광역시', '대전시', '대전'], zcode: '30' },
+      { keys: ['울산광역시', '울산시', '울산'], zcode: '31' },
+      { keys: ['세종특별자치시', '세종시', '세종'], zcode: '36' },
+      { keys: ['경기도', '경기'], zcode: '41' },
+      { keys: ['강원특별자치도', '강원도', '강원'], zcode: '51' },
+      { keys: ['충청북도', '충북'], zcode: '43' },
+      { keys: ['충청남도', '충남'], zcode: '44' },
+      { keys: ['전북특별자치도', '전라북도', '전북'], zcode: '52' },
+      { keys: ['전라남도', '전남'], zcode: '46' },
+      { keys: ['경상북도', '경북'], zcode: '47' },
+      { keys: ['경상남도', '경남'], zcode: '48' },
+      { keys: ['제주특별자치도', '제주도', '제주'], zcode: '50' }
+    ];
+
+    const regionCache = new Map();
+
+    async function resolveRegionByCoords(lat, lng) {
+      const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+      if (regionCache.has(cacheKey)) return regionCache.get(cacheKey);
+
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&addressdetails=1&lat=${lat}&lon=${lng}`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
+        if (res.ok) {
+          const data = await res.json();
+          const addr = data?.address || {};
+          const regionText = [
+            addr.province,
+            addr.city,
+            addr.state,
+            addr.county,
+            addr.borough,
+            data?.display_name
+          ].filter(Boolean).join(' ');
+
+          const matched = SIDO_ZCODE_MAP.find(item =>
+            item.keys.some(k => regionText.includes(k))
+          );
+
+          if (matched) {
+            const result = {
+              zcode: matched.zcode,
+              sidoName: matched.keys[0],
+              cityName: addr.city || addr.county || addr.borough || ''
+            };
+            regionCache.set(cacheKey, result);
+            return result;
+          }
+        }
+      } catch (err) {
+        console.warn('Reverse geocoding fallback:', err);
+      }
+
+      return { zcode: '41', sidoName: '경기도', cityName: '' };
+    }
+
+    async function fetchChargerPage({ zcode, zscode, pageNo = 1, numOfRows = 999 }) {
+      const params = new URLSearchParams({
+        pageNo: String(pageNo),
+        numOfRows: String(numOfRows)
+      });
+      if (zcode) params.set('zcode', zcode);
+      if (zscode) params.set('zscode', zscode);
+
+      const res = await fetch(`${EV_PROXY_URL}?${params.toString()}`);
+      if (!res.ok) throw new Error(`프록시 응답 오류 (${res.status})`);
+      const rawText = await res.text();
+      return parseChargerItems(rawText);
+    }
+
     function updateMyLocationMarker(lat, lng, accuracy = 30) {
       if (!evMap || typeof L === 'undefined') return;
 
@@ -1440,11 +1517,6 @@
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
         Math.sin(dLng / 2) * Math.sin(dLng / 2);
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    }
-
-    function guessRegionZcode(lat, lng) {
-      if (lat >= 37.34 && lat <= 37.65 && lng >= 126.35 && lng <= 126.78) return '28';
-      return '41';
     }
 
     function mapChargerStatText(stat) {
@@ -1539,16 +1611,14 @@
     }
 
     async function getNearbyStations(centerLat, centerLng) {
-      const zcode = guessRegionZcode(centerLat, centerLng);
-      const url = `${EV_PROXY_URL}?zcode=${encodeURIComponent(zcode)}&pageNo=1&numOfRows=999`;
+      const { zcode, cityName } = await resolveRegionByCoords(centerLat, centerLng);
 
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`프록시 응답 오류 (${res.status})`);
-      }
-
-      const rawText = await res.text();
-      const rows = parseChargerItems(rawText);
+      const pages = await Promise.all(
+        [1, 2, 3, 4, 5].map(p =>
+          fetchChargerPage({ zcode, zscode: '', pageNo: p, numOfRows: 999 }).catch(() => [])
+        )
+      );
+      const rows = pages.flat();
       const grouped = new Map();
 
       rows.forEach(row => {
@@ -1579,7 +1649,8 @@
           fastAvail: 0,
           rawStat: mapChargerStatText(row.stat),
           visited: false,
-          count: 0
+          count: 0,
+          cityMatch: cityName ? String(row.addr || '').includes(cityName) : false
         };
 
         if (flags.slow) cur.hasSlow = true;
@@ -1997,4 +2068,4 @@
     });
   </script>
 </body>
-</html>   
+</html>
