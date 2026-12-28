@@ -19,9 +19,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <!-- Leaflet 지도 UI -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- 카카오맵 SDK (services: 주소/장소 검색 및 역지오코딩) -->
+  <script type="text/javascript" src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=020d0a6e505a0c81c8dfab9bf40e3406&libraries=services"></script>
 
   <script>
     tailwind.config = {
@@ -101,7 +100,7 @@
 </head>
 <body class="font-sans antialiased min-h-screen flex justify-center bg-[#070B14]">
 
-  <!-- 마이클 스타일 충전소 지도 UI 틀 (style="display:none;"으로 터치 차단 방지) -->
+  <!-- 충전소 지도 UI 틀 (style="display:none;"으로 터치 차단 방지) -->
   <div id="mapOverlay" style="display: none;" class="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col">
     <!-- 상단 주소 검색 바 -->
     <div class="relative z-[1000] flex items-center gap-2 p-3 bg-slate-900/95 border-b border-slate-700">
@@ -195,8 +194,8 @@
         <div>
           <h1 class="text-base font-bold tracking-tight text-white leading-none">어디서충전</h1>
           <p class="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
-            <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-            API 연동 대기 (데모/수동 모드)
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            카카오맵 연동 모드
           </p>
         </div>
       </div>
@@ -449,7 +448,7 @@
 
             <div>
               <label class="block text-xs text-slate-400 mb-1">경로 / 메모 (선택)</label>
-              <input type="text" id="drive-memo" placeholder="예: 출퇴근 왕복 (안양 ↔ 강남)" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
+              <input type="text" id="drive-memo" placeholder="예: 출퇴근 왕복 (안양 ↔ 인천)" class="w-full bg-slate-900 border border-kia-border rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400" />
             </div>
 
             <button type="submit" class="w-full py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm shadow-lg active:scale-[0.98] transition">
@@ -1351,10 +1350,17 @@
       });
     }
 
-    // ================= MAP OVERLAY =================
+    // ================= KAKAO MAP OVERLAY =================
     const EV_PROXY_URL = 'https://green-rice-f2bf.97credos-f19.workers.dev/';
-    let evMap = null;
-    let markersLayer = null;
+    let kakaoMap = null;
+    let kakaoGeocoder = null;
+    let kakaoPlaces = null;
+    let kakaoInfoWindow = null;
+    let stationOverlays = [];
+    let overlayByKey = new Map();
+    let myLocationOverlay = null;
+    let myLocationCircle = null;
+
     let mapStationTab = 'nearby';
     let chargerFilter = 'all'; // 'all' | 'slow' | 'fast'
     let fastTypeFilter = 'all'; // 'all' | 'combo' | 'chademo' | 'ac3'
@@ -1362,9 +1368,6 @@
     let lastSearchCoords = { lat: 37.494, lng: 126.676 }; // 기본 중심(인천 서구 부근)
     let hasAutoLocatedOnMapOpen = false;
     let selectedStationKey = null;
-    const markerByKey = new Map();
-    let myLocationMarker = null;
-    let myLocationCircle = null;
 
     // 전국 17개 시/도 zcode 매핑 테이블
     const SIDO_ZCODE_MAP = [
@@ -1389,44 +1392,66 @@
 
     const regionCache = new Map();
 
-    async function resolveRegionByCoords(lat, lng) {
-      const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
-      if (regionCache.has(cacheKey)) return regionCache.get(cacheKey);
-
-      try {
-        const url = `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&addressdetails=1&lat=${lat}&lon=${lng}`;
-        const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
-        if (res.ok) {
-          const data = await res.json();
-          const addr = data?.address || {};
-          const regionText = [
-            addr.province,
-            addr.city,
-            addr.state,
-            addr.county,
-            addr.borough,
-            data?.display_name
-          ].filter(Boolean).join(' ');
-
-          const matched = SIDO_ZCODE_MAP.find(item =>
-            item.keys.some(k => regionText.includes(k))
-          );
-
-          if (matched) {
-            const result = {
-              zcode: matched.zcode,
-              sidoName: matched.keys[0],
-              cityName: addr.city || addr.county || addr.borough || ''
-            };
-            regionCache.set(cacheKey, result);
-            return result;
-          }
-        }
-      } catch (err) {
-        console.warn('Reverse geocoding fallback:', err);
+    function ensureKakaoServices() {
+      if (typeof kakao === 'undefined' || !kakao.maps) return false;
+      if (!kakaoGeocoder && kakao.maps.services) {
+        kakaoGeocoder = new kakao.maps.services.Geocoder();
       }
+      if (!kakaoPlaces && kakao.maps.services) {
+        kakaoPlaces = new kakao.maps.services.Places();
+      }
+      if (!kakaoInfoWindow) {
+        kakaoInfoWindow = new kakao.maps.InfoWindow({ zIndex: 30 });
+      }
+      return true;
+    }
 
-      return { zcode: '41', sidoName: '경기도', cityName: '' };
+    function resolveRegionByCoords(lat, lng) {
+      const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+      if (regionCache.has(cacheKey)) return Promise.resolve(regionCache.get(cacheKey));
+
+      return new Promise((resolve) => {
+        if (ensureKakaoServices() && kakaoGeocoder) {
+          kakaoGeocoder.coord2RegionCode(lng, lat, (result, status) => {
+            if (status === kakao.maps.services.Status.OK && Array.isArray(result) && result.length > 0) {
+              const region = result.find(r => r.region_type === 'H') || result[0];
+              const regionText = `${region.region_1depth_name || ''} ${region.region_2depth_name || ''}`;
+              const matched = SIDO_ZCODE_MAP.find(item =>
+                item.keys.some(k => regionText.includes(k))
+              );
+              if (matched) {
+                const resObj = {
+                  zcode: matched.zcode,
+                  sidoName: matched.keys[0],
+                  cityName: region.region_2depth_name || ''
+                };
+                regionCache.set(cacheKey, resObj);
+                resolve(resObj);
+                return;
+              }
+            }
+            resolve({ zcode: '41', sidoName: '경기도', cityName: '' });
+          });
+        } else {
+          resolve({ zcode: '41', sidoName: '경기도', cityName: '' });
+        }
+      });
+    }
+
+    function keywordSearchKakao(query) {
+      return new Promise((resolve) => {
+        if (!ensureKakaoServices() || !kakaoPlaces) {
+          resolve(null);
+          return;
+        }
+        kakaoPlaces.keywordSearch(query, (data, status) => {
+          if (status === kakao.maps.services.Status.OK && Array.isArray(data) && data.length > 0) {
+            resolve({ lat: parseFloat(data[0].y), lng: parseFloat(data[0].x) });
+          } else {
+            resolve(null);
+          }
+        });
+      });
     }
 
     async function fetchChargerPage({ zcode, zscode, pageNo = 1, numOfRows = 999 }) {
@@ -1444,29 +1469,34 @@
     }
 
     function updateMyLocationMarker(lat, lng, accuracy = 30) {
-      if (!evMap || typeof L === 'undefined') return;
+      if (!kakaoMap || typeof kakao === 'undefined' || !kakao.maps) return;
 
-      if (myLocationMarker) evMap.removeLayer(myLocationMarker);
-      if (myLocationCircle) evMap.removeLayer(myLocationCircle);
+      if (myLocationOverlay) myLocationOverlay.setMap(null);
+      if (myLocationCircle) myLocationCircle.setMap(null);
 
-      myLocationCircle = L.circle([lat, lng], {
+      const pos = new kakao.maps.LatLng(lat, lng);
+
+      myLocationCircle = new kakao.maps.Circle({
+        center: pos,
         radius: Math.min(Math.max(accuracy, 20), 200),
-        color: '#EF4444',
-        weight: 1,
+        strokeWeight: 1,
+        strokeColor: '#EF4444',
+        strokeOpacity: 0.6,
         fillColor: '#EF4444',
-        fillOpacity: 0.12,
-        interactive: false
-      }).addTo(evMap);
+        fillOpacity: 0.14
+      });
+      myLocationCircle.setMap(kakaoMap);
 
-      myLocationMarker = L.circleMarker([lat, lng], {
-        radius: 8,
-        color: '#FFFFFF',
-        weight: 2.5,
-        fillColor: '#EF4444',
-        fillOpacity: 1
-      })
-        .addTo(evMap)
-        .bindPopup('<b>내 현재 위치</b>');
+      const dotEl = document.createElement('div');
+      dotEl.style.cssText = 'width:16px;height:16px;border-radius:9999px;background:#EF4444;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(0,0,0,0.45);';
+
+      myLocationOverlay = new kakao.maps.CustomOverlay({
+        position: pos,
+        content: dotEl,
+        yAnchor: 0.5,
+        zIndex: 25
+      });
+      myLocationOverlay.setMap(kakaoMap);
     }
 
     function getStationKey(st) {
@@ -1495,15 +1525,25 @@
     }
 
     function focusStationOnMap(st, openPopup = true) {
-      if (!st) return;
+      if (!st || !kakaoMap || typeof kakao === 'undefined') return;
       selectedStationKey = getStationKey(st);
       lastSearchCoords = { lat: st.lat, lng: st.lng };
-      if (evMap && typeof st.lat === 'number' && typeof st.lng === 'number') {
-        evMap.setView([st.lat, st.lng], 16);
-      }
-      const marker = markerByKey.get(selectedStationKey);
-      if (marker && openPopup) {
-        marker.openPopup();
+      const pos = new kakao.maps.LatLng(st.lat, st.lng);
+      kakaoMap.setCenter(pos);
+      kakaoMap.setLevel(3);
+
+      if (openPopup && kakaoInfoWindow) {
+        const providerLabel = st.provider || '기타';
+        const content = `
+          <div style="padding:8px 10px;min-width:160px;color:#0F172A;font-size:12px;line-height:1.4;">
+            <div style="font-weight:700;">${escapeHtml(st.name)}</div>
+            <div style="color:#475569;font-size:11px;margin-top:2px;">${escapeHtml(providerLabel)}</div>
+            <div style="color:#0284C7;font-size:11px;font-weight:600;margin-top:2px;">${escapeHtml(st.status)}</div>
+          </div>
+        `;
+        kakaoInfoWindow.setContent(content);
+        kakaoInfoWindow.setPosition(pos);
+        kakaoInfoWindow.open(kakaoMap);
       }
     }
 
@@ -1778,16 +1818,16 @@
       overlay.style.display = 'flex';
 
       try {
-        if (typeof L !== 'undefined' && !evMap) {
-          evMap = L.map('evMap').setView([lastSearchCoords.lat, lastSearchCoords.lng], 15);
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; OpenStreetMap'
-          }).addTo(evMap);
-          markersLayer = L.layerGroup().addTo(evMap);
+        if (ensureKakaoServices() && !kakaoMap) {
+          const mapContainer = document.getElementById('evMap');
+          kakaoMap = new kakao.maps.Map(mapContainer, {
+            center: new kakao.maps.LatLng(lastSearchCoords.lat, lastSearchCoords.lng),
+            level: 4
+          });
         }
 
         setTimeout(async () => {
-          if (evMap) evMap.invalidateSize();
+          if (kakaoMap) kakaoMap.relayout();
 
           if (!hasAutoLocatedOnMapOpen) {
             hasAutoLocatedOnMapOpen = true;
@@ -1802,23 +1842,27 @@
                 pos.coords.longitude,
                 pos.coords.accuracy
               );
-              if (evMap) evMap.setView([lastSearchCoords.lat, lastSearchCoords.lng], 15);
+              if (kakaoMap) {
+                kakaoMap.setCenter(new kakao.maps.LatLng(lastSearchCoords.lat, lastSearchCoords.lng));
+                kakaoMap.setLevel(4);
+              }
             } catch (geoErr) {
               console.warn('Auto GPS fallback:', geoErr);
-              if (evMap) {
-                const c = evMap.getCenter();
-                lastSearchCoords = { lat: c.lat, lng: c.lng };
+              if (kakaoMap) {
+                const c = kakaoMap.getCenter();
+                lastSearchCoords = { lat: c.getLat(), lng: c.getLng() };
               }
             }
-          } else if (evMap) {
-            const c = evMap.getCenter();
-            lastSearchCoords = { lat: c.lat, lng: c.lng };
+          } else if (kakaoMap) {
+            const c = kakaoMap.getCenter();
+            lastSearchCoords = { lat: c.getLat(), lng: c.getLng() };
           }
 
           await renderCurrentMapTab();
         }, 150);
       } catch (err) {
-        console.error('Map init error:', err);
+        console.error('Kakao Map init error:', err);
+        showToast('카카오맵 로드에 실패했습니다. 도메인/활성화 설정을 확인해 주세요.', 'error');
         renderCurrentMapTab();
       }
     }
@@ -1869,8 +1913,11 @@
     function renderStations(list) {
       const container = document.getElementById('stationList');
       container.innerHTML = '';
-      markerByKey.clear();
-      if (markersLayer) markersLayer.clearLayers();
+
+      stationOverlays.forEach(ov => ov.setMap(null));
+      stationOverlays = [];
+      overlayByKey.clear();
+      if (kakaoInfoWindow) kakaoInfoWindow.close();
 
       if (!list || list.length === 0) {
         container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">조건에 맞는 충전소가 없습니다.</div>';
@@ -1882,17 +1929,31 @@
         const isSelected = key === selectedStationKey;
         const providerLabel = s.provider || '기타';
 
-        if (markersLayer && typeof L !== 'undefined' && typeof s.lat === 'number') {
-          const marker = L.circleMarker([s.lat, s.lng], {
-            radius: isSelected ? 11 : 7,
-            color: isSelected ? '#38BDF8' : '#0F172A',
-            weight: isSelected ? 3 : 1.5,
-            fillColor: isSelected ? '#10B981' : '#38BDF8',
-            fillOpacity: 0.95
-          }).addTo(markersLayer);
-          marker.bindPopup(`<b>${escapeHtml(s.name)}</b><br/><span style="color:#64748b;font-size:11px;">${escapeHtml(providerLabel)}</span><br/>${escapeHtml(s.status)}`);
-          markerByKey.set(key, marker);
-          if (isSelected) marker.openPopup();
+        if (kakaoMap && typeof kakao !== 'undefined' && typeof s.lat === 'number') {
+          const dot = document.createElement('div');
+          const size = isSelected ? 22 : 14;
+          const bg = isSelected ? '#10B981' : '#38BDF8';
+          const border = isSelected ? '3px solid #FFFFFF' : '2px solid #0F172A';
+          dot.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${bg};border:${border};box-shadow:0 2px 6px rgba(0,0,0,0.45);cursor:pointer;`;
+          dot.onclick = () => {
+            selectedStationKey = key;
+            renderStations(list);
+            focusStationOnMap(s, true);
+          };
+
+          const overlay = new kakao.maps.CustomOverlay({
+            position: new kakao.maps.LatLng(s.lat, s.lng),
+            content: dot,
+            yAnchor: 0.5,
+            zIndex: isSelected ? 20 : 10
+          });
+          overlay.setMap(kakaoMap);
+          stationOverlays.push(overlay);
+          overlayByKey.set(key, overlay);
+
+          if (isSelected) {
+            focusStationOnMap(s, true);
+          }
         }
 
         const safeName = encodeURIComponent(s.name);
@@ -1904,7 +1965,7 @@
           ? 'py-3 px-2.5 my-1 rounded-xl bg-sky-500/15 border border-sky-400 flex items-center justify-between gap-3'
           : 'py-3 flex items-center justify-between gap-3';
         card.innerHTML = `
-          <div class="min-w-0 flex-1" onclick="selectedStationKey='${escapeHtml(key)}'; renderStations(lastLoadedStations); focusStationOnMap({lat:${s.lat},lng:${s.lng},name:'${escapeHtml(s.name).replace(/'/g, '')}',status:'${escapeHtml(s.status).replace(/'/g, '')}',stationId:'${escapeHtml(s.stationId || '')}'}, true)">
+          <div class="min-w-0 flex-1" onclick="selectedStationKey='${escapeHtml(key)}'; renderStations(lastLoadedStations.slice(0, 60)); focusStationOnMap({lat:${s.lat},lng:${s.lng},name:'${escapeHtml(s.name).replace(/'/g, '')}',provider:'${escapeHtml(providerLabel).replace(/'/g, '')}',status:'${escapeHtml(s.status).replace(/'/g, '')}',stationId:'${escapeHtml(s.stationId || '')}'}, true)">
             <div class="font-bold text-sm truncate">${escapeHtml(s.name)}</div>
             <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHtml(s.distance)} · ${escapeHtml(s.address)}</div>
             <div class="flex items-center gap-1.5 flex-wrap mt-1.5">
@@ -1954,28 +2015,24 @@
 
       let geocoded = null;
       if (ranked.length === 0) {
-        try {
-          const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kr&q=${encodeURIComponent(q)}`;
-          const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
-          const data = await res.json();
-          if (Array.isArray(data) && data.length > 0) {
-            geocoded = { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
-            lastSearchCoords = geocoded;
-            if (evMap) evMap.setView([geocoded.lat, geocoded.lng], 15);
-
-            mapStationTab = 'nearby';
-            lastLoadedStations = await getNearbyStations(geocoded.lat, geocoded.lng);
-
-            ranked = lastLoadedStations
-              .map(st => ({
-                st,
-                score: scoreStationMatch(st, q) + Math.max(0, 20 - calcDistanceKm(geocoded.lat, geocoded.lng, st.lat, st.lng) * 5)
-              }))
-              .filter(x => scoreStationMatch(x.st, q) > 0)
-              .sort((a, b) => b.score - a.score);
+        geocoded = await keywordSearchKakao(q);
+        if (geocoded) {
+          lastSearchCoords = geocoded;
+          if (kakaoMap) {
+            kakaoMap.setCenter(new kakao.maps.LatLng(geocoded.lat, geocoded.lng));
+            kakaoMap.setLevel(4);
           }
-        } catch (err) {
-          console.warn('Geocoding fallback:', err);
+
+          mapStationTab = 'nearby';
+          lastLoadedStations = await getNearbyStations(geocoded.lat, geocoded.lng);
+
+          ranked = lastLoadedStations
+            .map(st => ({
+              st,
+              score: scoreStationMatch(st, q) + Math.max(0, 20 - calcDistanceKm(geocoded.lat, geocoded.lng, st.lat, st.lng) * 5)
+            }))
+            .filter(x => scoreStationMatch(x.st, q) > 0)
+            .sort((a, b) => b.score - a.score);
         }
       }
 
@@ -2004,9 +2061,9 @@
 
     async function refreshNearbyStations() {
       selectedStationKey = null;
-      if (evMap) {
-        const c = evMap.getCenter();
-        lastSearchCoords = { lat: c.lat, lng: c.lng };
+      if (kakaoMap) {
+        const c = kakaoMap.getCenter();
+        lastSearchCoords = { lat: c.getLat(), lng: c.getLng() };
       }
       await renderCurrentMapTab();
       showToast('현재 지도 기준으로 다시 탐색했습니다.');
@@ -2023,7 +2080,10 @@
           const lng = pos.coords.longitude;
           lastSearchCoords = { lat, lng };
           updateMyLocationMarker(lat, lng, pos.coords.accuracy);
-          if (evMap) evMap.setView([lat, lng], 15);
+          if (kakaoMap) {
+            kakaoMap.setCenter(new kakao.maps.LatLng(lat, lng));
+            kakaoMap.setLevel(4);
+          }
           await renderCurrentMapTab();
         },
         () => showToast('위치 권한을 허용해 주세요.', 'error')
