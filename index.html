@@ -1363,7 +1363,37 @@
     let hasAutoLocatedOnMapOpen = false;
     let selectedStationKey = null;
     const markerByKey = new Map();
+let myLocationMarker = null;
+    let myLocationCircle = null;
 
+    function updateMyLocationMarker(lat, lng, accuracy = 30) {
+      if (!evMap || typeof L === 'undefined') return;
+
+      // 이전 내 위치 마커/반경 제거
+      if (myLocationMarker) evMap.removeLayer(myLocationMarker);
+      if (myLocationCircle) evMap.removeLayer(myLocationCircle);
+
+      // 오차 범위 반투명 원
+      myLocationCircle = L.circle([lat, lng], {
+        radius: Math.min(Math.max(accuracy, 20), 200),
+        color: '#EF4444',
+        weight: 1,
+        fillColor: '#EF4444',
+        fillOpacity: 0.12,
+        interactive: false
+      }).addTo(evMap);
+
+      // 내 위치 중심 점
+      myLocationMarker = L.circleMarker([lat, lng], {
+        radius: 8,
+        color: '#FFFFFF',
+        weight: 2.5,
+        fillColor: '#EF4444',
+        fillOpacity: 1
+      })
+        .addTo(evMap)
+        .bindPopup('<b>내 현재 위치</b>');
+    }
     function getStationKey(st) {
       return st.stationId || `${st.name}_${st.lat}_${st.lng}`;
     }
@@ -1698,6 +1728,11 @@
                 lat: pos.coords.latitude,
                 lng: pos.coords.longitude
               };
+              updateMyLocationMarker(
+                pos.coords.latitude,
+                pos.coords.longitude,
+                pos.coords.accuracy
+              );
               if (evMap) evMap.setView([lastSearchCoords.lat, lastSearchCoords.lng], 15);
             } catch (geoErr) {
               console.warn('Auto GPS fallback:', geoErr);
@@ -1916,6 +1951,10 @@
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
           lastSearchCoords = { lat, lng };
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          lastSearchCoords = { lat, lng };
+          updateMyLocationMarker(lat, lng, pos.coords.accuracy);
           if (evMap) evMap.setView([lat, lng], 15);
           await renderCurrentMapTab();
         },
