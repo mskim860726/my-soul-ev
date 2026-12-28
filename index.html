@@ -1332,7 +1332,8 @@
       });
     }
 
-    // ================= MAP OVERLAY =================
+// ================= MAP OVERLAY =================
+    const EV_PROXY_URL = 'https://green-rice-f2bf.97credos-f19.workers.dev/';
     let evMap = null;
     let markersLayer = null;
     let mapStationTab = 'nearby';
@@ -1348,6 +1349,46 @@
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
         Math.sin(dLng / 2) * Math.sin(dLng / 2);
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function guessRegionZcode(lat, lng) {
+      // 인천 권역 대략 범위, 그 외 수도권/내륙은 경기(41) 기본값
+      if (lat >= 37.34 && lat <= 37.65 && lng >= 126.35 && lng <= 126.78) return '28';
+      return '41';
+    }
+
+    function mapChargerStatText(stat) {
+      if (String(stat) === '2') return '충전 가능';
+      if (String(stat) === '3') return '충전 중';
+      return '상태 확인 필요';
+    }
+
+    function isSlowCharger(chgerType) {
+      return String(chgerType) === '02';
+    }
+
+    function parseChargerItems(rawText) {
+      try {
+        const json = JSON.parse(rawText);
+        const items =
+          json?.items?.item ||
+          json?.response?.body?.items?.item ||
+          json?.body?.items?.item ||
+          [];
+        return Array.isArray(items) ? items : (items ? [items] : []);
+      } catch {
+        const xml = new DOMParser().parseFromString(rawText, 'text/xml');
+        return Array.from(xml.querySelectorAll('item')).map(node => ({
+          statId: node.querySelector('statId')?.textContent || '',
+          statNm: node.querySelector('statNm')?.textContent || '',
+          addr: node.querySelector('addr')?.textContent || '',
+          lat: node.querySelector('lat')?.textContent || '',
+          lng: node.querySelector('lng')?.textContent || '',
+          busiNm: node.querySelector('busiNm')?.textContent || '',
+          chgerType: node.querySelector('chgerType')?.textContent || '',
+          stat: node.querySelector('stat')?.textContent || ''
+        }));
+      }
     }
 
     function getVisitedStationsFromLogs() {
@@ -1374,7 +1415,6 @@
         mapByName.set(key, cur);
       });
 
-      // 저장만 되어 있고 기록이 없는 충전소도 참고용으로 포함 가능 여부 판단
       return Array.from(mapByName.values()).map((item, idx) => {
         const matched = savedStations.find(s => s.name === item.name);
         const lat = lastSearchCoords.lat + ((idx % 3) - 1) * 0.004;
@@ -1393,27 +1433,68 @@
       });
     }
 
-    function getNearbyStations(centerLat, centerLng) {
-      const base = [
-        { name: '가좌동 공영주차장 완속', provider: '에버온', lat: centerLat + 0.0022, lng: centerLng + 0.0018, address: '인천 서구 가좌동 일대', status: '완속 4대 가능', count: 0, visited: false },
-        { name: '서구청 인근 급속충전소', provider: '환경부', lat: centerLat - 0.0031, lng: centerLng + 0.0026, address: '인천 서구 심곡동 일대', status: '급속 2대 가능', count: 0, visited: false },
-        { name: '석남역 환승센터 충전소', provider: '플러그링크', lat: centerLat + 0.0014, lng: centerLng - 0.0034, address: '인천 서구 석남동 일대', status: '완속 3대 가능', count: 0, visited: false },
-        { name: '가정중앙시장 공영 충전소', provider: '차지비', lat: centerLat - 0.0018, lng: centerLng - 0.0021, address: '인천 서구 가정동 일대', status: '급속 1대 가능', count: 0, visited: false }
-      ];
+    async function getNearbyStations(centerLat, centerLng) {
+      const zcode = guessRegionZcode(centerLat, centerLng);
+      const url = `${EV_PROXY_URL}?zcode=${encodeURIComponent(zcode)}&pageNo=1&numOfRows=100`;
 
-      const visited = getVisitedStationsFromLogs();
-      const merged = base.map(b => {
-        const hit = visited.find(v => v.name.includes(b.name.split(' ')[0]) || v.provider === b.provider);
-        const dist = calcDistanceKm(centerLat, centerLng, b.lat, b.lng);
-        return {
-          ...b,
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`프록시 응답 오류 (${res.status})`);
+      }
+
+      const rawText = await res.text();
+      const rows = parseChargerItems(rawText);
+      const grouped = new Map();
+
+      rows.forEach(row => {
+        const lat = parseFloat(row.lat);
+        const lng = parseFloat(row.lng);
+        if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+
+        const key = row.statId || `${row.statNm}_${lat}_${lng}`;
+        const dist = calcDistanceKm(centerLat, centerLng, lat, lng);
+        const isAvail = String(row.stat) === '2';
+
+        const cur = grouped.get(key) || {
+          name: row.statNm || '이름 없는 충전소',
+          provider: row.busiNm || '기타',
+          lat,
+          lng,
+          address: row.addr || '주소 정보 없음',
+          distanceKm: dist,
           distance: `${dist.toFixed(2)} km`,
-          visited: Boolean(hit),
-          count: hit ? hit.count : 0
+          slowAvail: 0,
+          fastAvail: 0,
+          rawStat: mapChargerStatText(row.stat),
+          visited: false,
+          count: 0
         };
+
+        if (isAvail) {
+          if (isSlowCharger(row.chgerType)) cur.slowAvail += 1;
+          else cur.fastAvail += 1;
+        }
+        grouped.set(key, cur);
       });
 
-      return merged.sort((a, b) => parseFloat(a.distance) - parseFloat(b.distance));
+      const visited = getVisitedStationsFromLogs();
+
+      return Array.from(grouped.values())
+        .map(st => {
+          const hit = visited.find(v => st.name.includes(v.name) || v.name.includes(st.name));
+          const statusParts = [];
+          if (st.slowAvail > 0) statusParts.push(`완속 ${st.slowAvail}대 가능`);
+          if (st.fastAvail > 0) statusParts.push(`급속 ${st.fastAvail}대 가능`);
+
+          return {
+            ...st,
+            status: statusParts.length > 0 ? statusParts.join(' · ') : st.rawStat,
+            visited: Boolean(hit),
+            count: hit ? hit.count : 0
+          };
+        })
+        .sort((a, b) => a.distanceKm - b.distanceKm)
+        .slice(0, 30);
     }
 
     function openMapUI() {
@@ -1429,13 +1510,13 @@
           }).addTo(evMap);
           markersLayer = L.layerGroup().addTo(evMap);
         }
-        setTimeout(() => {
+        setTimeout(async () => {
           if (evMap) {
             evMap.invalidateSize();
             const c = evMap.getCenter();
             lastSearchCoords = { lat: c.lat, lng: c.lng };
           }
-          renderCurrentMapTab();
+          await renderCurrentMapTab();
         }, 150);
       } catch (err) {
         console.error('Map init error:', err);
@@ -1448,7 +1529,7 @@
       if (overlay) overlay.style.display = 'none';
     }
 
-    function switchStationTab(tab) {
+    async function switchStationTab(tab) {
       mapStationTab = tab;
       const tabNearby = document.getElementById('tabNearby');
       const tabVisited = document.getElementById('tabVisited');
@@ -1460,14 +1541,28 @@
         tabNearby.className = 'py-3 mr-6 text-sm font-medium border-b-2 border-transparent text-slate-400';
         tabVisited.className = 'py-3 text-sm font-bold border-b-2 border-blue-500 text-white';
       }
-      renderCurrentMapTab();
+      await renderCurrentMapTab();
     }
 
-    function renderCurrentMapTab() {
-      const list = mapStationTab === 'visited'
-        ? getVisitedStationsFromLogs()
-        : getNearbyStations(lastSearchCoords.lat, lastSearchCoords.lng);
-      renderStations(list);
+    async function renderCurrentMapTab() {
+      if (mapStationTab === 'visited') {
+        renderStations(getVisitedStationsFromLogs());
+        return;
+      }
+
+      const container = document.getElementById('stationList');
+      if (container) {
+        container.innerHTML = '<div class="py-8 text-center text-sm text-slate-400">실제 충전소 조회 중...</div>';
+      }
+
+      try {
+        const list = await getNearbyStations(lastSearchCoords.lat, lastSearchCoords.lng);
+        renderStations(list);
+      } catch (err) {
+        console.error('Station API error:', err);
+        showToast('실제 충전소 조회에 실패했습니다. Worker 응답을 확인해 주세요.', 'error');
+        renderStations([]);
+      }
     }
 
     function renderStations(list) {
@@ -1522,16 +1617,14 @@
       const input = document.getElementById('mapSearchInput');
       const q = input ? input.value.trim() : '';
       if (!q) {
-        renderCurrentMapTab();
+        await renderCurrentMapTab();
         return;
       }
 
-      // 1) 저장된 충전소/방문 기록 이름·사업자 우선 필터
       const localMatches = getVisitedStationsFromLogs().filter(
         s => s.name.toLowerCase().includes(q.toLowerCase()) || s.provider.toLowerCase().includes(q.toLowerCase())
       );
 
-      // 2) 주소/지역명 지오코딩 (OpenStreetMap Nominatim)
       try {
         const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=kr&q=${encodeURIComponent(q)}`;
         const res = await fetch(url, { headers: { 'Accept-Language': 'ko' } });
@@ -1541,8 +1634,7 @@
           const lng = parseFloat(data[0].lon);
           lastSearchCoords = { lat, lng };
           if (evMap) evMap.setView([lat, lng], 15);
-          mapStationTab = 'nearby';
-          switchStationTab('nearby');
+          await switchStationTab('nearby');
           showToast(`"${q}" 위치로 이동했습니다.`, 'success');
           return;
         }
@@ -1557,12 +1649,12 @@
       }
     }
 
-    function refreshNearbyStations() {
+    async function refreshNearbyStations() {
       if (evMap) {
         const c = evMap.getCenter();
         lastSearchCoords = { lat: c.lat, lng: c.lng };
       }
-      renderCurrentMapTab();
+      await renderCurrentMapTab();
       showToast('현재 지도 기준으로 다시 탐색했습니다.');
     }
 
@@ -1572,12 +1664,12 @@
         return;
       }
       navigator.geolocation.getCurrentPosition(
-        pos => {
+        async pos => {
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
           lastSearchCoords = { lat, lng };
           if (evMap) evMap.setView([lat, lng], 15);
-          renderCurrentMapTab();
+          await renderCurrentMapTab();
         },
         () => showToast('위치 권한을 허용해 주세요.', 'error')
       );
@@ -1598,7 +1690,6 @@
       }
       showToast(`선택됨: ${name} (${provider}) — 저장 목록에 없으면 충전소 탭에서 등록해 주세요.`, 'info');
     }
-
     // Boot
     window.addEventListener('DOMContentLoaded', () => {
       loadState();
